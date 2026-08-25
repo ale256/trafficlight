@@ -1,0 +1,68 @@
+<svg xmlns="http://www.w3.org/2000/svg" viewBox="0 0 900 322" width="900" height="322" role="img" aria-label="TrafficLight: a strip of coloured dots in the macOS menu bar and a floating panel listing agent sessions">
+<defs>
+  <linearGradient id="bg" x1="0" y1="0" x2="1" y2="1">
+    <stop offset="0%" stop-color="#2f3646"/><stop offset="55%" stop-color="#232936"/>
+    <stop offset="100%" stop-color="#171a22"/>
+  </linearGradient>
+  <linearGradient id="glass" x1="0" y1="0" x2="0" y2="1">
+    <stop offset="0%" stop-color="#ffffff" stop-opacity="0.13"/>
+    <stop offset="100%" stop-color="#ffffff" stop-opacity="0.06"/>
+  </linearGradient>
+</defs>
+<rect width="900" height="322" rx="16" fill="url(#bg)"/>
+<rect x="10" y="10" width="880" height="28" rx="8" fill="#ffffff" opacity="0.07"/>
+<rect x="26" y="19" width="13" height="9" rx="4.5" fill="#ffffff" opacity="0.20"/>
+<rect x="53" y="19" width="46" height="9" rx="4.5" fill="#ffffff" opacity="0.20"/>
+<rect x="113" y="19" width="34" height="9" rx="4.5" fill="#ffffff" opacity="0.20"/>
+<rect x="161" y="19" width="30" height="9" rx="4.5" fill="#ffffff" opacity="0.20"/>
+<rect x="205" y="19" width="38" height="9" rx="4.5" fill="#ffffff" opacity="0.20"/>
+<circle cx="654" cy="24" r="7" fill="#FF453A" opacity="0.22"/><circle cx="654" cy="24" r="4" fill="#FF453A" opacity="1.00"/>
+<circle cx="675" cy="24" r="7" fill="#BF5AF2" opacity="0.22"/><circle cx="675" cy="24" r="4" fill="#BF5AF2" opacity="1.00"/>
+<circle cx="696" cy="24" r="7" fill="#FFD60A" opacity="0.22"/><circle cx="696" cy="24" r="4" fill="#FFD60A" opacity="1.00"/>
+<circle cx="717" cy="24" r="7" fill="#32D74B" opacity="0.22"/><circle cx="717" cy="24" r="4" fill="#32D74B" opacity="1.00"/>
+<circle cx="738" cy="24" r="7" fill="#32D74B" opacity="0.22"/><circle cx="738" cy="24" r="4" fill="#32D74B" opacity="1.00"/>
+<text x="868" y="28" font-family="-apple-system, BlinkMacSystemFont, 'SF Pro Text', 'Segoe UI', Helvetica, Arial, sans-serif" font-size="12" font-weight="500" fill="#ffffff" opacity="0.45" text-anchor="end">9:41</text>
+<text x="44" y="88" font-family="-apple-system, BlinkMacSystemFont, 'SF Pro Text', 'Segoe UI', Helvetica, Arial, sans-serif" font-size="26" font-weight="700" fill="#ffffff" opacity="0.95" text-anchor="start">TrafficLight</text>
+<text x="44" y="112" font-family="-apple-system, BlinkMacSystemFont, 'SF Pro Text', 'Segoe UI', Helvetica, Arial, sans-serif" font-size="13.5" font-weight="400" fill="#ffffff" opacity="0.45" text-anchor="start">one light per live agent session</text>
+<circle cx="54" cy="154" r="7" fill="#32D74B" opacity="0.22"/><circle cx="54" cy="154" r="4" fill="#32D74B" opacity="1.00"/>
+<text x="72" y="158" font-family="-apple-system, BlinkMacSystemFont, 'SF Pro Text', 'Segoe UI', Helvetica, Arial, sans-serif" font-size="13.5" font-weight="600" fill="#ffffff" opacity="0.92" text-anchor="start">working</text>
+<text x="136" y="158" font-family="-apple-system, BlinkMacSystemFont, 'SF Pro Text', 'Segoe UI', Helvetica, Arial, sans-serif" font-size="13" font-weight="400" fill="#ffffff" opacity="0.42" text-anchor="start">· driving itself — look away</text>
+<circle cx="54" cy="183" r="7" fill="#FFD60A" opacity="0.22"/><circle cx="54" cy="183" r="4" fill="#FFD60A" opacity="1.00"/>
+<text x="72" y="187" font-family="-apple-system, BlinkMacSystemFont, 'SF Pro Text', 'Segoe UI', Helvetica, Arial, sans-serif" font-size="13.5" font-weight="600" fill="#ffffff" opacity="0.92" text-anchor="start">just finished</text>
+<text x="164" y="187" font-family="-apple-system, BlinkMacSystemFont, 'SF Pro Text', 'Segoe UI', Helvetica, Arial, sans-serif" font-size="13" font-weight="400" fill="#ffffff" opacity="0.42" text-anchor="start">· it stopped and wants you back</text>
+<circle cx="54" cy="212" r="7" fill="#FF453A" opacity="0.22"/><circle cx="54" cy="212" r="4" fill="#FF453A" opacity="1.00"/>
+<text x="72" y="216" font-family="-apple-system, BlinkMacSystemFont, 'SF Pro Text', 'Segoe UI', Helvetica, Arial, sans-serif" font-size="13.5" font-weight="600" fill="#ffffff" opacity="0.92" text-anchor="start">waiting</text>
+<text x="132" y="216" font-family="-apple-system, BlinkMacSystemFont, 'SF Pro Text', 'Segoe UI', Helvetica, Arial, sans-serif" font-size="13" font-weight="400" fill="#ffffff" opacity="0.42" text-anchor="start">· blocked until you answer</text>
+<circle cx="54" cy="241" r="7" fill="#BF5AF2" opacity="0.22"/><circle cx="54" cy="241" r="4" fill="#BF5AF2" opacity="1.00"/>
+<text x="72" y="245" font-family="-apple-system, BlinkMacSystemFont, 'SF Pro Text', 'Segoe UI', Helvetica, Arial, sans-serif" font-size="13.5" font-weight="600" fill="#ffffff" opacity="0.92" text-anchor="start">error</text>
+<text x="115" y="245" font-family="-apple-system, BlinkMacSystemFont, 'SF Pro Text', 'Segoe UI', Helvetica, Arial, sans-serif" font-size="13" font-weight="400" fill="#ffffff" opacity="0.42" text-anchor="start">· a tool call came back broken</text>
+<circle cx="54" cy="270" r="7" fill="#98989D" opacity="0.11"/><circle cx="54" cy="270" r="4" fill="#98989D" opacity="0.50"/>
+<text x="72" y="274" font-family="-apple-system, BlinkMacSystemFont, 'SF Pro Text', 'Segoe UI', Helvetica, Arial, sans-serif" font-size="13.5" font-weight="600" fill="#ffffff" opacity="0.92" text-anchor="start">idle</text>
+<text x="107" y="274" font-family="-apple-system, BlinkMacSystemFont, 'SF Pro Text', 'Segoe UI', Helvetica, Arial, sans-serif" font-size="13" font-weight="400" fill="#ffffff" opacity="0.42" text-anchor="start">· open, but nothing going on</text>
+<rect x="566" y="74" width="300" height="168" rx="12" fill="#15171c" opacity="0.96"/>
+<rect x="566" y="74" width="300" height="168" rx="12" fill="url(#glass)"/>
+<rect x="566.5" y="74.5" width="299" height="167" rx="11.5" fill="none" stroke="#ffffff" stroke-opacity="0.14"/>
+<text x="580" y="95" font-family="-apple-system, BlinkMacSystemFont, 'SF Pro Text', 'Segoe UI', Helvetica, Arial, sans-serif" font-size="10" font-weight="600" fill="#ffffff" opacity="0.42" text-anchor="start">TRAFFICLIGHT</text>
+<text x="852" y="95" font-family="-apple-system, BlinkMacSystemFont, 'SF Pro Text', 'Segoe UI', Helvetica, Arial, sans-serif" font-size="10" font-weight="400" fill="#ffffff" opacity="0.42" text-anchor="end">4 active / 5</text>
+<rect x="574" y="100" width="284" height="1" fill="#ffffff" opacity="0.10"/>
+<circle cx="588" cy="117" r="7" fill="#FF453A" opacity="0.22"/><circle cx="588" cy="117" r="4" fill="#FF453A" opacity="1.00"/>
+<text x="600" y="121" font-family="-apple-system, BlinkMacSystemFont, 'SF Pro Text', 'Segoe UI', Helvetica, Arial, sans-serif" font-size="12" font-weight="500" fill="#ffffff" opacity="1.0" text-anchor="start">thesis-draft</text>
+<text x="686.2" y="121" font-family="-apple-system, BlinkMacSystemFont, 'SF Pro Text', 'Segoe UI', Helvetica, Arial, sans-serif" font-size="9.5" font-weight="400" fill="#ffffff" opacity="0.34" text-anchor="start">claude</text>
+<text x="852" y="121" font-family="-apple-system, BlinkMacSystemFont, 'SF Pro Text', 'Segoe UI', Helvetica, Arial, sans-serif" font-size="10.5" font-weight="400" fill="#ffffff" opacity="0.55" text-anchor="end">waiting on you 12s</text>
+<circle cx="588" cy="143" r="7" fill="#BF5AF2" opacity="0.22"/><circle cx="588" cy="143" r="4" fill="#BF5AF2" opacity="1.00"/>
+<text x="600" y="147" font-family="-apple-system, BlinkMacSystemFont, 'SF Pro Text', 'Segoe UI', Helvetica, Arial, sans-serif" font-size="12" font-weight="500" fill="#ffffff" opacity="1.0" text-anchor="start">api-server</text>
+<text x="673.0" y="147" font-family="-apple-system, BlinkMacSystemFont, 'SF Pro Text', 'Segoe UI', Helvetica, Arial, sans-serif" font-size="9.5" font-weight="400" fill="#ffffff" opacity="0.34" text-anchor="start">codex</text>
+<text x="852" y="147" font-family="-apple-system, BlinkMacSystemFont, 'SF Pro Text', 'Segoe UI', Helvetica, Arial, sans-serif" font-size="10.5" font-weight="400" fill="#ffffff" opacity="0.55" text-anchor="end">error 1m</text>
+<circle cx="588" cy="169" r="7" fill="#FFD60A" opacity="0.22"/><circle cx="588" cy="169" r="4" fill="#FFD60A" opacity="1.00"/>
+<text x="600" y="173" font-family="-apple-system, BlinkMacSystemFont, 'SF Pro Text', 'Segoe UI', Helvetica, Arial, sans-serif" font-size="12" font-weight="500" fill="#ffffff" opacity="1.0" text-anchor="start">Fix the parser</text>
+<text x="699.4" y="173" font-family="-apple-system, BlinkMacSystemFont, 'SF Pro Text', 'Segoe UI', Helvetica, Arial, sans-serif" font-size="9.5" font-weight="400" fill="#ffffff" opacity="0.34" text-anchor="start">cursor</text>
+<text x="852" y="173" font-family="-apple-system, BlinkMacSystemFont, 'SF Pro Text', 'Segoe UI', Helvetica, Arial, sans-serif" font-size="10.5" font-weight="400" fill="#ffffff" opacity="0.55" text-anchor="end">just finished 3s</text>
+<circle cx="588" cy="195" r="7" fill="#32D74B" opacity="0.22"/><circle cx="588" cy="195" r="4" fill="#32D74B" opacity="1.00"/>
+<text x="600" y="199" font-family="-apple-system, BlinkMacSystemFont, 'SF Pro Text', 'Segoe UI', Helvetica, Arial, sans-serif" font-size="12" font-weight="500" fill="#ffffff" opacity="1.0" text-anchor="start">trafficlight</text>
+<text x="686.2" y="199" font-family="-apple-system, BlinkMacSystemFont, 'SF Pro Text', 'Segoe UI', Helvetica, Arial, sans-serif" font-size="9.5" font-weight="400" fill="#ffffff" opacity="0.34" text-anchor="start">claude</text>
+<text x="852" y="199" font-family="-apple-system, BlinkMacSystemFont, 'SF Pro Text', 'Segoe UI', Helvetica, Arial, sans-serif" font-size="10.5" font-weight="400" fill="#ffffff" opacity="0.55" text-anchor="end">working 4m</text>
+<circle cx="588" cy="221" r="7" fill="#98989D" opacity="0.10"/><circle cx="588" cy="221" r="4" fill="#98989D" opacity="0.45"/>
+<text x="600" y="225" font-family="-apple-system, BlinkMacSystemFont, 'SF Pro Text', 'Segoe UI', Helvetica, Arial, sans-serif" font-size="12" font-weight="500" fill="#ffffff" opacity="0.49400000000000005" text-anchor="start">notes</text>
+<text x="640.0" y="225" font-family="-apple-system, BlinkMacSystemFont, 'SF Pro Text', 'Segoe UI', Helvetica, Arial, sans-serif" font-size="9.5" font-weight="400" fill="#ffffff" opacity="0.34" text-anchor="start">claude</text>
+<text x="852" y="225" font-family="-apple-system, BlinkMacSystemFont, 'SF Pro Text', 'Segoe UI', Helvetica, Arial, sans-serif" font-size="10.5" font-weight="400" fill="#ffffff" opacity="0.55" text-anchor="end">idle 22m</text>
+</svg>
