@@ -16,12 +16,15 @@ stop_app() {
   for l in "$LABEL" "$LEGACY_LABEL"; do
     launchctl bootout "gui/$(id -u)/$l" 2>/dev/null || true
   done
+  # launchd loads everything in ~/Library/LaunchAgents at login, so an old
+  # label left behind would quietly start a second menu bar icon next reboot.
+  rm -f "$HOME/Library/LaunchAgents/$LEGACY_LABEL.plist"
   pkill -f "TrafficLight.app/Contents/MacOS/trafficlight" 2>/dev/null || true
 }
 
 if [[ "${1:-}" == "--uninstall" ]]; then
   stop_app
-  rm -f "$AGENT" "$HOME/Library/LaunchAgents/$LEGACY_LABEL.plist" "$BIN"
+  rm -f "$AGENT" "$BIN"
   rm -rf "$APP" "$HOME/.trafficlight"
   python3 - "$SETTINGS" <<'PY'
 import json, re, sys, os
