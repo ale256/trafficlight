@@ -104,6 +104,11 @@ taking focus. Toggle it from the menu bar under **Desktop panel**.
 
 - **Drag** it from anywhere on the panel; the position sticks across restarts,
   and is reset if the screen it lived on gets unplugged.
+- **Grouped by app**: rows sit in one block per agent, each under its own
+  label, so a couple of Claude Code sessions and a Cursor window read as two
+  blocks rather than a shuffled list. Blocks keep the urgency order — the one
+  holding the loudest light is still on top — and the labels only appear once
+  there is more than one app on the panel.
 - **Click** a row to reveal that session's directory in Finder.
 - **Right-click** a row for *Dismiss*, *Rename…*, *Reveal in Finder*, and the
   panel-wide items. The menu bar has the same per-session lists under

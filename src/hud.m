@@ -11,6 +11,7 @@
 static const CGFloat kWidth  = 280;
 static const CGFloat kRowH   = 26;
 static const CGFloat kHeadH  = 22;
+static const CGFloat kGroupH = 18;   // the "which app" line above a block of rows
 static const CGFloat kPad    = 8;
 static const NSUInteger kMaxRows = 10;
 static const NSTimeInterval kBlinkFor = 6;   // matches the menu bar's blink window
@@ -39,6 +40,34 @@ static NSColor *Ink(CGFloat alpha) {
 static BOOL Busy(NSString *state) {
     return [state isEqualToString:@"waiting"] || [state isEqualToString:@"error"] ||
            [state isEqualToString:@"done"]    || [state isEqualToString:@"running"];
+}
+
+static NSString *AgentOf(NSDictionary *session) {
+    NSString *agent = session[@"agent"];
+    return agent.length ? agent : @"?";
+}
+
+// One block per app, without losing the urgency order the reader already sorted
+// by: a group takes the place of its most urgent session, and inside a group
+// nothing moves. So the top block is still the one shouting loudest, and a
+// second session of the same app sits with its own kind instead of wherever its
+// clock happened to put it.
+static NSArray<NSArray<NSDictionary *> *> *GroupByAgent(NSArray<NSDictionary *> *sessions) {
+    NSMutableArray<NSString *> *order = [NSMutableArray array];
+    NSMutableDictionary<NSString *, NSMutableArray *> *byAgent = [NSMutableDictionary dictionary];
+    for (NSDictionary *s in sessions) {
+        NSString *agent = AgentOf(s);
+        NSMutableArray *block = byAgent[agent];
+        if (!block) {
+            block = [NSMutableArray array];
+            byAgent[agent] = block;
+            [order addObject:agent];
+        }
+        [block addObject:s];
+    }
+    NSMutableArray *groups = [NSMutableArray array];
+    for (NSString *agent in order) [groups addObject:byAgent[agent]];
+    return groups;
 }
 
 // A lit dot: a soft halo around a solid core, so it reads as glowing rather
@@ -207,6 +236,63 @@ SETTER(Status, status)
 
 @end
 
+#pragma mark - one app
+
+/// The line above a block of rows: which app they belong to, and how many
+/// sessions it has. Like the chrome, it deliberately handles no mouse events,
+/// so the panel still drags from anywhere between the rows.
+@interface HUDHeader : NSView
+@property (nonatomic, copy) NSString *title;
+@property (nonatomic) NSUInteger count;
+@end
+
+@implementation HUDHeader
+
+- (BOOL)isFlipped { return YES; }
+
+- (void)setTitle:(NSString *)t {
+    if (t == _title || [_title isEqualToString:t]) return;
+    _title = [t copy]; self.needsDisplay = YES;
+}
+
+- (void)setCount:(NSUInteger)c {
+    if (c == _count) return;
+    _count = c; self.needsDisplay = YES;
+}
+
+- (void)viewDidChangeEffectiveAppearance {
+    [super viewDidChangeEffectiveAppearance];
+    self.needsDisplay = YES;
+}
+
+- (void)drawRect:(NSRect)dirty {
+    NSRect b = self.bounds;
+    CGFloat mid = NSMidY(b);
+
+    NSDictionary *num = Attrs([NSFont systemFontOfSize:9.5], Ink(0.30));
+    NSString *n = [NSString stringWithFormat:@"%lu", (unsigned long)self.count];
+    CGFloat nw = [n sizeWithAttributes:num].width;
+    Draw(n, NSMakeRect(NSMaxX(b) - 6 - nw, mid - 7, nw, 13), num);
+
+    // Upper case and dimmed, the same voice the panel's own title speaks in —
+    // a label for the block below, never something you mistake for a light.
+    NSDictionary *attrs = Attrs([NSFont systemFontOfSize:9.5 weight:NSFontWeightSemibold],
+                                Ink(0.45));
+    CGFloat room = NSWidth(b) - 12 - nw - 20;
+    CGFloat w = MIN([self.title sizeWithAttributes:attrs].width, room);
+    Draw(self.title, NSMakeRect(NSMinX(b) + 6, mid - 7, w, 13), attrs);
+
+    // A hairline carries the eye from the label to the count, so the block
+    // reads as one thing without being boxed in.
+    CGFloat x = NSMinX(b) + 6 + w + 8, end = NSMaxX(b) - 6 - nw - 8;
+    if (end > x) {
+        [Ink(0.08) setFill];
+        NSRectFill(NSMakeRect(x, floor(mid), end - x, 1));
+    }
+}
+
+@end
+
 #pragma mark - the panel's own chrome
 
 /// Background plus header. Deliberately does not handle mouseDown, so
@@ -274,6 +360,7 @@ SETTER(Status, status)
     NSPanel   *_panel;
     HUDChrome *_chrome;
     NSMutableArray<HUDRow *> *_rows;
+    NSMutableArray<HUDHeader *> *_heads;
     NSMenu    *_menu;
     BOOL       _restoring;
 }
@@ -282,6 +369,7 @@ SETTER(Status, status)
     if (!(self = [super init])) return nil;
     [NSUserDefaults.standardUserDefaults registerDefaults:@{kVisibleKey: @YES, kEmptyKey: @NO}];
     _rows = [NSMutableArray array];
+    _heads = [NSMutableArray array];
     [self build];
     if ([NSUserDefaults.standardUserDefaults boolForKey:kVisibleKey]) [self show];
     return self;
@@ -414,10 +502,25 @@ SETTER(Status, status)
     if (self.hideWhenEmpty && busy == 0) { [_panel orderOut:nil]; return; }
     if (!_panel.isVisible) [self show];
 
-    NSArray *shown = sessions.count > kMaxRows
-        ? [sessions subarrayWithRange:NSMakeRange(0, kMaxRows)] : sessions;
+    // Cluster by app: one block per agent, each under its own label. A single
+    // app on the panel needs no label at all — the block would be the whole
+    // window — so the headers only appear once there is something to tell apart.
+    NSArray<NSArray<NSDictionary *> *> *groups = GroupByAgent(sessions);
+    BOOL headed = groups.count > 1;
 
-    // Grow or shrink the row pool, then refill it. Rows redraw only on change.
+    // Spend the row budget group by group. A group can be cut short, and a
+    // group that gets nothing gets no header either.
+    NSMutableArray<NSDictionary *> *shown = [NSMutableArray array];
+    NSMutableArray<NSArray *> *blocks = [NSMutableArray array];   // what each header covers
+    for (NSArray<NSDictionary *> *g in groups) {
+        if (shown.count >= kMaxRows) break;
+        NSArray *take = g.count > kMaxRows - shown.count
+            ? [g subarrayWithRange:NSMakeRange(0, kMaxRows - shown.count)] : g;
+        [blocks addObject:take];
+        [shown addObjectsFromArray:take];
+    }
+
+    // Grow or shrink the view pools, then refill them. Views redraw only on change.
     while (_rows.count < shown.count) {
         HUDRow *row = [[HUDRow alloc] initWithFrame:NSMakeRect(kPad, 0, kWidth - 2 * kPad, kRowH)];
         row.sharedMenu = _menu;
@@ -429,26 +532,52 @@ SETTER(Status, status)
         [_rows removeLastObject];
     }
 
-    [shown enumerateObjectsUsingBlock:^(NSDictionary *s, NSUInteger i, BOOL *stop) {
-        HUDRow *row = self->_rows[i];
-        NSString *state = s[@"effective"];
-        row.frame = NSMakeRect(kPad, kPad + kHeadH + i * kRowH, kWidth - 2 * kPad, kRowH);
-        row.state  = state;
-        row.title   = DisplayName(s);
-        row.project = s[@"project"] ?: @"?";
-        row.name    = s[@"name"];
-        row.agent  = s[@"agent"] ?: @"";
-        row.status = [NSString stringWithFormat:@"%@ %@", Label(state),
-                                                HumanAge([s[@"held"] doubleValue])];
-        row.cwd    = s[@"cwd"];
-        row.path   = s[@"path"];
-        // A finish blinks for a few seconds, then holds steady.
-        BOOL fresh = [s[@"held"] doubleValue] < kBlinkFor;
-        row.dotAlpha = ([state isEqualToString:@"done"] && !flashOn && fresh) ? 0.25
-                     : ([state isEqualToString:@"idle"] || [state isEqualToString:@"stale"]) ? 0.45 : 1.0;
-        NSString *detail = [s[@"detail"] length] ? [@"\n" stringByAppendingString:s[@"detail"]] : @"";
-        row.toolTip = [NSString stringWithFormat:@"%@%@", s[@"cwd"] ?: @"", detail];
-    }];
+    NSUInteger wantHeads = headed ? blocks.count : 0;
+    while (_heads.count < wantHeads) {
+        HUDHeader *h = [[HUDHeader alloc] initWithFrame:NSMakeRect(kPad, 0, kWidth - 2 * kPad, kGroupH)];
+        h.menu = _menu;
+        [_chrome addSubview:h];
+        [_heads addObject:h];
+    }
+    while (_heads.count > wantHeads) {
+        [_heads.lastObject removeFromSuperview];
+        [_heads removeLastObject];
+    }
+
+    CGFloat y = kPad + kHeadH;
+    NSUInteger i = 0;
+    for (NSUInteger gi = 0; gi < blocks.count; gi++) {
+        NSArray<NSDictionary *> *block = blocks[gi];
+        if (headed) {
+            HUDHeader *h = _heads[gi];
+            h.frame = NSMakeRect(kPad, y, kWidth - 2 * kPad, kGroupH);
+            h.title = [AgentOf(block.firstObject) uppercaseString];
+            h.count = [groups[gi] count];
+            y += kGroupH;
+        }
+        for (NSDictionary *s in block) {
+            HUDRow *row = _rows[i++];
+            NSString *state = s[@"effective"];
+            row.frame = NSMakeRect(kPad, y, kWidth - 2 * kPad, kRowH);
+            y += kRowH;
+            row.state  = state;
+            row.title   = DisplayName(s);
+            row.project = s[@"project"] ?: @"?";
+            row.name    = s[@"name"];
+            // Under a header the agent name is already said once, above.
+            row.agent  = headed ? @"" : (s[@"agent"] ?: @"");
+            row.status = [NSString stringWithFormat:@"%@ %@", Label(state),
+                                                    HumanAge([s[@"held"] doubleValue])];
+            row.cwd    = s[@"cwd"];
+            row.path   = s[@"path"];
+            // A finish blinks for a few seconds, then holds steady.
+            BOOL fresh = [s[@"held"] doubleValue] < kBlinkFor;
+            row.dotAlpha = ([state isEqualToString:@"done"] && !flashOn && fresh) ? 0.25
+                         : ([state isEqualToString:@"idle"] || [state isEqualToString:@"stale"]) ? 0.45 : 1.0;
+            NSString *detail = [s[@"detail"] length] ? [@"\n" stringByAppendingString:s[@"detail"]] : @"";
+            row.toolTip = [NSString stringWithFormat:@"%@%@", s[@"cwd"] ?: @"", detail];
+        }
+    }
 
     NSUInteger hidden = sessions.count - shown.count;
     _chrome.summary = sessions.count == 0 ? TLStr(@"All idle")
@@ -458,7 +587,8 @@ SETTER(Status, status)
                        (unsigned long)busy, (unsigned long)sessions.count];
     _chrome.placeholder = shown.count ? nil : TLStr(@"No active sessions");
 
-    [self setHeight:kPad * 2 + kHeadH + MAX(shown.count, (NSUInteger)1) * kRowH];
+    // An empty panel still keeps one row's worth of height for the placeholder.
+    [self setHeight:MAX(y, kPad + kHeadH + kRowH) + kPad];
 }
 
 @end
