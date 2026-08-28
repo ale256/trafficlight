@@ -3,22 +3,35 @@
 // Reads nothing on its own: the Controller hands it the same session array the
 // menu bar just rendered, twice a second. A non-activating panel, so it never
 // steals focus, follows you across Spaces, and survives full screen. Drag it
-// from anywhere; click a row to reveal that session's directory.
+// from anywhere; click a row to reveal that session's directory, and drag the
+// corner grip to set how wide it is and how many rows it will show.
 
 #import "hud.h"
 #import "strings.h"
 
-static const CGFloat kWidth  = 280;
 static const CGFloat kRowH   = 26;
 static const CGFloat kHeadH  = 22;
 static const CGFloat kGroupH = 18;   // the "which app" line above a block of rows
 static const CGFloat kPad    = 8;
-static const NSUInteger kMaxRows = 10;
+// The strip under the last row belongs to the grip, and the grip fills it
+// corner to corner: anything short of the corner is panel background, and
+// panel background drags the window — which is exactly the wrong thing to do
+// when someone is aiming at a resize handle.
+static const CGFloat kFootH  = 18;
+static const CGFloat kGripH  = 18;
 static const NSTimeInterval kBlinkFor = 6;   // matches the menu bar's blink window
+
+// The size the panel starts at, and how far the grip may take it. The width
+// floor keeps a row readable — a name, a state and an age still fit — and the
+// row ceiling is well past what a desk full of sessions needs.
+static const CGFloat kWidth  = 280, kMinWidth = 200, kMaxWidth = 560;
+static const NSUInteger kMaxRows = 10, kMinRows = 2, kRowCeiling = 30;
 
 static NSString *const kVisibleKey = @"HUDVisible";
 static NSString *const kEmptyKey   = @"HUDHideWhenEmpty";
 static NSString *const kTopLeftKey = @"HUDTopLeft";   // stored as a string, see NSStringFromPoint
+static NSString *const kWidthKey   = @"HUDWidth";
+static NSString *const kRowsKey    = @"HUDMaxRows";
 
 static NSColor *ColorFor(NSString *state) {
     if ([state isEqualToString:@"waiting"]) return NSColor.systemRedColor;
@@ -35,6 +48,12 @@ static NSColor *ColorFor(NSString *state) {
 // legible against either background.
 static NSColor *Ink(CGFloat alpha) {
     return [NSColor.labelColor colorWithAlphaComponent:alpha];
+}
+
+static CGFloat ClampWidth(CGFloat w) { return MIN(MAX(round(w), kMinWidth), kMaxWidth); }
+
+static NSUInteger ClampRows(NSInteger n) {
+    return (NSUInteger)MIN(MAX(n, (NSInteger)kMinRows), (NSInteger)kRowCeiling);
 }
 
 static BOOL Busy(NSString *state) {
@@ -354,6 +373,91 @@ SETTER(Status, status)
 
 @end
 
+#pragma mark - the corner grip
+
+/// The handle in the bottom-right corner. Dragging it sideways sets the
+/// panel's width; dragging it up and down sets how many rows the panel is
+/// willing to show. Height itself is never the user's to set directly — the
+/// panel is always exactly as tall as the rows it is showing — so the vertical
+/// half of the drag moves that ceiling instead, and the panel follows as soon
+/// as there are sessions to fill the room.
+@interface HUDGrip : NSView
+/// Called with the mouse's travel in screen points since the drag began, and
+/// again with done=YES when it ends.
+@property (nonatomic, copy) void (^onDrag)(CGFloat dx, CGFloat dy, BOOL done);
+@end
+
+@implementation HUDGrip {
+    NSPoint _start;
+    BOOL _hover;
+}
+
+- (BOOL)isFlipped { return YES; }
+
+// The panel is movableByWindowBackground, and that drag is decided before any
+// view sees the mouse down. Without this, aiming at the grip and missing by a
+// hair — or even hitting it, depending on what AppKit makes of a view this
+// small — walks the whole window across the screen instead of resizing it.
+- (BOOL)mouseDownCanMoveWindow { return NO; }
+
+- (void)updateTrackingAreas {
+    [super updateTrackingAreas];
+    for (NSTrackingArea *t in self.trackingAreas) [self removeTrackingArea:t];
+    [self addTrackingArea:[[NSTrackingArea alloc]
+        initWithRect:self.bounds
+             options:NSTrackingMouseEnteredAndExited | NSTrackingCursorUpdate |
+                     NSTrackingActiveAlways
+               owner:self userInfo:nil]];
+}
+
+- (void)mouseEntered:(NSEvent *)e { _hover = YES; self.needsDisplay = YES; }
+- (void)mouseExited:(NSEvent *)e  { _hover = NO;  self.needsDisplay = YES; }
+
+// Cursor rects would need a key window; this panel never becomes one, so the
+// tracking area does it. It is the one place that says "this pixel resizes and
+// the one beside it moves" before the drag has already gone wrong.
+- (void)cursorUpdate:(NSEvent *)e { [NSCursor.crosshairCursor set]; }
+
+- (void)viewDidChangeEffectiveAppearance {
+    [super viewDidChangeEffectiveAppearance];
+    self.needsDisplay = YES;
+}
+
+- (void)drawRect:(NSRect)dirty {
+    NSRect b = self.bounds;
+    [Ink(_hover ? 0.5 : 0.25) setStroke];
+    // Three diagonals, the shortest outermost: the corner-grip shorthand every
+    // Mac window has used for decades, so it needs no explaining. They start a
+    // few points in from the edge, clear of the panel's rounded corner — the
+    // view itself still reaches all the way out, so the whole corner is a
+    // target even though only the middle of it is drawn on.
+    const CGFloat inset = 5;
+    for (int i = 0; i < 3; i++) {
+        CGFloat off = inset + 1.5 + i * 3.5;
+        NSBezierPath *l = [NSBezierPath bezierPath];
+        l.lineWidth = 1;
+        [l moveToPoint:NSMakePoint(NSMaxX(b) - inset, NSMaxY(b) - off)];
+        [l lineToPoint:NSMakePoint(NSMaxX(b) - off, NSMaxY(b) - inset)];
+        [l stroke];
+    }
+}
+
+// Screen coordinates, not the window's: the window moves under the mouse while
+// it is being resized, so anything measured against it would drift.
+- (void)mouseDown:(NSEvent *)e { _start = NSEvent.mouseLocation; }
+
+- (void)mouseDragged:(NSEvent *)e {
+    NSPoint now = NSEvent.mouseLocation;
+    if (self.onDrag) self.onDrag(now.x - _start.x, _start.y - now.y, NO);
+}
+
+- (void)mouseUp:(NSEvent *)e {
+    NSPoint now = NSEvent.mouseLocation;
+    if (self.onDrag) self.onDrag(now.x - _start.x, _start.y - now.y, YES);
+}
+
+@end
+
 #pragma mark - controller
 
 @implementation HUD {
@@ -361,13 +465,30 @@ SETTER(Status, status)
     HUDChrome *_chrome;
     NSMutableArray<HUDRow *> *_rows;
     NSMutableArray<HUDHeader *> *_heads;
+    HUDGrip   *_grip;
     NSMenu    *_menu;
     BOOL       _restoring;
+    CGFloat    _width;
+    NSUInteger _maxRows;
+    // What the last tick handed us, so a resize can redraw between ticks.
+    NSArray<NSDictionary *> *_sessions;
+    BOOL       _flashOn;
+    // Where the drag started from, so the whole drag is measured against one
+    // point: the size, so a clamped edge doesn't eat the way back, and the
+    // top-left corner, which a resize must leave exactly where it was.
+    BOOL       _dragging;
+    NSPoint    _dragAnchor;
+    CGFloat    _dragWidth;
+    NSUInteger _dragRows;
 }
 
 - (instancetype)init {
     if (!(self = [super init])) return nil;
-    [NSUserDefaults.standardUserDefaults registerDefaults:@{kVisibleKey: @YES, kEmptyKey: @NO}];
+    NSUserDefaults *d = NSUserDefaults.standardUserDefaults;
+    [d registerDefaults:@{kVisibleKey: @YES, kEmptyKey: @NO,
+                          kWidthKey: @(kWidth), kRowsKey: @(kMaxRows)}];
+    _width   = ClampWidth([d doubleForKey:kWidthKey]);
+    _maxRows = ClampRows([d integerForKey:kRowsKey]);
     _rows = [NSMutableArray array];
     _heads = [NSMutableArray array];
     [self build];
@@ -376,7 +497,7 @@ SETTER(Status, status)
 }
 
 - (void)build {
-    NSRect frame = NSMakeRect(0, 0, kWidth, kPad * 2 + kHeadH + kRowH);
+    NSRect frame = NSMakeRect(0, 0, _width, kPad + kHeadH + kRowH + kFootH);
     _panel = [[NSPanel alloc] initWithContentRect:frame
                                         styleMask:NSWindowStyleMaskBorderless |
                                                   NSWindowStyleMaskNonactivatingPanel
@@ -411,8 +532,18 @@ SETTER(Status, status)
     _chrome.autoresizingMask = NSViewWidthSizable | NSViewHeightSizable;
     [fx addSubview:_chrome];
 
+    _grip = [[HUDGrip alloc] initWithFrame:[self gripFrameForHeight:NSHeight(frame)]];
+    __weak HUD *weakSelf = self;
+    _grip.onDrag = ^(CGFloat dx, CGFloat dy, BOOL done) {
+        [weakSelf resizeBy:dx and:dy done:done];
+    };
+    [_chrome addSubview:_grip];
+
     _menu = [[NSMenu alloc] init];
     [_menu addItemWithTitle:TLStr(@"Hide the panel") action:@selector(toggleHUD) keyEquivalent:@""];
+    NSMenuItem *reset = [_menu addItemWithTitle:TLStr(@"Reset the panel size")
+                                         action:@selector(resetSize) keyEquivalent:@""];
+    reset.target = self;   // the only item the HUD answers for itself
     [_menu addItem:NSMenuItem.separatorItem];
     [_menu addItemWithTitle:TLStr(@"Dismiss every light") action:@selector(clearAll) keyEquivalent:@""];
     [_menu addItemWithTitle:TLStr(@"Quit TrafficLight") action:@selector(quit) keyEquivalent:@""];
@@ -425,7 +556,7 @@ SETTER(Status, status)
 
 - (void)setMenuTarget:(id)target {
     _menuTarget = target;
-    for (NSMenuItem *mi in _menu.itemArray) mi.target = target;
+    for (NSMenuItem *mi in _menu.itemArray) if (mi.target != self) mi.target = target;
 }
 
 #pragma mark position
@@ -435,14 +566,56 @@ SETTER(Status, status)
     return NSMakePoint(NSMinX(f), NSMaxY(f));
 }
 
-// Height changes as sessions come and go; the top edge is what should stay put.
-- (void)setHeight:(CGFloat)h {
+// Height changes as sessions come and go, and width changes when the grip is
+// dragged; the top-left corner is what should stay put through either. During
+// a drag it is pinned to where the drag began rather than to the panel's own
+// current corner, so a stray pixel of movement can't accumulate over the
+// dozens of frames a resize takes.
+- (void)setPanelHeight:(CGFloat)h {
     NSRect f = _panel.frame;
-    if (fabs(NSHeight(f) - h) < 0.5) return;
-    CGFloat top = NSMaxY(f);
+    NSPoint corner = _dragging ? _dragAnchor : NSMakePoint(NSMinX(f), NSMaxY(f));
+    NSRect want = NSMakeRect(corner.x, corner.y - h, _width, h);
+    if (NSEqualRects(f, want)) return;
     _restoring = YES;   // this move is ours, not the user's — don't save it
-    [_panel setFrame:NSMakeRect(NSMinX(f), top - h, kWidth, h) display:YES];
+    [_panel setFrame:want display:YES];
     _restoring = NO;
+}
+
+#pragma mark size
+
+// The grip fills the bottom-right corner exactly. Flipped coordinates, like
+// every view on this panel.
+- (NSRect)gripFrameForHeight:(CGFloat)h {
+    return NSMakeRect(_width - kGripH, h - kGripH, kGripH, kGripH);
+}
+
+// A drag is read against where it started, so the panel tracks the mouse even
+// after an edge has been hit and the user drags back.
+- (void)resizeBy:(CGFloat)dx and:(CGFloat)dy done:(BOOL)done {
+    if (!_dragging) {
+        _dragging = YES;
+        _dragAnchor = [self topLeft];
+        _dragWidth = _width;
+        _dragRows = _maxRows;
+    }
+    _width   = ClampWidth(_dragWidth + dx);
+    _maxRows = ClampRows((NSInteger)_dragRows + lround(dy / kRowH));
+    [self render];
+    if (!done) return;
+    _dragging = NO;
+    NSUserDefaults *d = NSUserDefaults.standardUserDefaults;
+    [d setDouble:_width forKey:kWidthKey];
+    [d setInteger:(NSInteger)_maxRows forKey:kRowsKey];
+    [self panelMoved];   // the top-left is unchanged, but save it while we're here
+}
+
+- (void)resetSize {
+    _width = kWidth;
+    _maxRows = kMaxRows;
+    NSUserDefaults *d = NSUserDefaults.standardUserDefaults;
+    [d setDouble:_width forKey:kWidthKey];
+    [d setInteger:(NSInteger)_maxRows forKey:kRowsKey];
+    [self render];
 }
 
 - (void)restorePosition {
@@ -458,7 +631,7 @@ SETTER(Status, status)
     }
     if (!usable) {   // first run: top right of the screen that has the menu bar
         NSRect vis = (NSScreen.screens.firstObject ?: NSScreen.mainScreen).visibleFrame;
-        p = NSMakePoint(NSMaxX(vis) - kWidth - 16, NSMaxY(vis) - 16);
+        p = NSMakePoint(NSMaxX(vis) - _width - 16, NSMaxY(vis) - 16);
     }
     _restoring = YES;
     [_panel setFrameOrigin:NSMakePoint(p.x, p.y - NSHeight(_panel.frame))];
@@ -494,7 +667,17 @@ SETTER(Status, status)
 #pragma mark rendering
 
 - (void)updateWithSessions:(NSArray<NSDictionary *> *)sessions flashOn:(BOOL)flashOn {
+    _sessions = sessions;
+    _flashOn = flashOn;
+    [self render];
+}
+
+// Draws whatever the last tick handed over, at the current size — so a resize
+// redraws immediately instead of waiting for the next half-second tick.
+- (void)render {
     if (!self.visible) return;
+    NSArray<NSDictionary *> *sessions = _sessions ?: @[];
+    BOOL flashOn = _flashOn;
 
     NSUInteger busy = 0;
     for (NSDictionary *s in sessions) if (Busy(s[@"effective"])) busy++;
@@ -513,18 +696,18 @@ SETTER(Status, status)
     NSMutableArray<NSDictionary *> *shown = [NSMutableArray array];
     NSMutableArray<NSArray *> *blocks = [NSMutableArray array];   // what each header covers
     for (NSArray<NSDictionary *> *g in groups) {
-        if (shown.count >= kMaxRows) break;
-        NSArray *take = g.count > kMaxRows - shown.count
-            ? [g subarrayWithRange:NSMakeRange(0, kMaxRows - shown.count)] : g;
+        if (shown.count >= _maxRows) break;
+        NSArray *take = g.count > _maxRows - shown.count
+            ? [g subarrayWithRange:NSMakeRange(0, _maxRows - shown.count)] : g;
         [blocks addObject:take];
         [shown addObjectsFromArray:take];
     }
 
     // Grow or shrink the view pools, then refill them. Views redraw only on change.
     while (_rows.count < shown.count) {
-        HUDRow *row = [[HUDRow alloc] initWithFrame:NSMakeRect(kPad, 0, kWidth - 2 * kPad, kRowH)];
+        HUDRow *row = [[HUDRow alloc] initWithFrame:NSMakeRect(kPad, 0, _width - 2 * kPad, kRowH)];
         row.sharedMenu = _menu;
-        [_chrome addSubview:row];
+        [_chrome addSubview:row positioned:NSWindowBelow relativeTo:_grip];
         [_rows addObject:row];
     }
     while (_rows.count > shown.count) {
@@ -534,9 +717,9 @@ SETTER(Status, status)
 
     NSUInteger wantHeads = headed ? blocks.count : 0;
     while (_heads.count < wantHeads) {
-        HUDHeader *h = [[HUDHeader alloc] initWithFrame:NSMakeRect(kPad, 0, kWidth - 2 * kPad, kGroupH)];
+        HUDHeader *h = [[HUDHeader alloc] initWithFrame:NSMakeRect(kPad, 0, _width - 2 * kPad, kGroupH)];
         h.menu = _menu;
-        [_chrome addSubview:h];
+        [_chrome addSubview:h positioned:NSWindowBelow relativeTo:_grip];
         [_heads addObject:h];
     }
     while (_heads.count > wantHeads) {
@@ -550,7 +733,7 @@ SETTER(Status, status)
         NSArray<NSDictionary *> *block = blocks[gi];
         if (headed) {
             HUDHeader *h = _heads[gi];
-            h.frame = NSMakeRect(kPad, y, kWidth - 2 * kPad, kGroupH);
+            h.frame = NSMakeRect(kPad, y, _width - 2 * kPad, kGroupH);
             h.title = [AgentOf(block.firstObject) uppercaseString];
             h.count = [groups[gi] count];
             y += kGroupH;
@@ -558,7 +741,7 @@ SETTER(Status, status)
         for (NSDictionary *s in block) {
             HUDRow *row = _rows[i++];
             NSString *state = s[@"effective"];
-            row.frame = NSMakeRect(kPad, y, kWidth - 2 * kPad, kRowH);
+            row.frame = NSMakeRect(kPad, y, _width - 2 * kPad, kRowH);
             y += kRowH;
             row.state  = state;
             row.title   = DisplayName(s);
@@ -587,8 +770,11 @@ SETTER(Status, status)
                        (unsigned long)busy, (unsigned long)sessions.count];
     _chrome.placeholder = shown.count ? nil : TLStr(@"No active sessions");
 
-    // An empty panel still keeps one row's worth of height for the placeholder.
-    [self setHeight:MAX(y, kPad + kHeadH + kRowH) + kPad];
+    // An empty panel still keeps one row's worth of height for the placeholder,
+    // and every panel keeps a strip under the last row for the grip to sit in.
+    CGFloat h = MAX(y, kPad + kHeadH + kRowH) + kFootH;
+    _grip.frame = [self gripFrameForHeight:h];
+    [self setPanelHeight:h];
 }
 
 @end

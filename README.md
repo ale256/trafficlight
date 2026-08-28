@@ -109,6 +109,12 @@ taking focus. Toggle it from the menu bar under **Desktop panel**.
   blocks rather than a shuffled list. Blocks keep the urgency order — the one
   holding the loudest light is still on top — and the labels only appear once
   there is more than one app on the panel.
+- **Resize** it from the grip in the bottom-right corner: sideways sets the
+  width, up and down sets how many rows the panel will show. The height itself
+  is never yours to set — the panel is always exactly as tall as the rows it is
+  showing — so dragging down raises that ceiling and the panel grows into it as
+  sessions arrive. Both stick across restarts; *Reset the panel size* in the
+  right-click menu puts them back.
 - **Click** a row to reveal that session's directory in Finder.
 - **Right-click** a row for *Dismiss*, *Rename…*, *Reveal in Finder*, and the
   panel-wide items. The menu bar has the same per-session lists under

@@ -24,6 +24,7 @@ static NSDictionary *ZH(void) {
         @"Quit TrafficLight":     @"退出 TrafficLight",
         // panel
         @"Hide the panel":      @"隐藏悬浮窗",
+        @"Reset the panel size": @"恢复悬浮窗默认大小",
         @"Dismiss %@":          @"清掉 %@ 这盏灯",
         @"Rename…":             @"重命名…",
         @"Reveal in Finder":    @"在 Finder 中显示",
