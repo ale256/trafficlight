@@ -5,10 +5,11 @@ all: build
 
 build:
 	@mkdir -p build
-	clang -fobjc-arc -O2 -framework Foundation -lsqlite3 \
-	      -o build/tl src/tl.m src/strings.m
+	clang -fobjc-arc -O2 -framework Foundation -framework CoreImage \
+	      -framework CoreGraphics -lsqlite3 \
+	      -o build/tl src/tl.m src/serve.m src/session.m src/strings.m
 	clang -fobjc-arc -O2 -framework AppKit -framework Foundation \
-	      -o build/trafficlight src/trafficlight.m src/hud.m src/strings.m
+	      -o build/trafficlight src/trafficlight.m src/hud.m src/session.m src/strings.m
 
 install:
 	./install.sh

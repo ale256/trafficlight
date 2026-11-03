@@ -12,39 +12,12 @@
 
 #import <AppKit/AppKit.h>
 #import "hud.h"
+#import "session.h"
 #import "strings.h"
 
 static const NSTimeInterval kBlinkFor    = 6;        // a fresh finish blinks this long, then holds
-static const NSTimeInterval kStaleAfter  = 900;      // "running" but silent this long = dead
 static const NSTimeInterval kPruneAfter  = 12 * 3600;// delete the file outright
 static const NSUInteger     kMaxDots     = 8;        // beyond this, collapse into +N
-
-static NSString *StateDir(void) {
-    // TL_DIR exists so the tests can run against a scratch directory —
-    // NSHomeDirectory() ignores $HOME, so there's no other way to redirect it.
-    NSString *override = NSProcessInfo.processInfo.environment[@"TL_DIR"];
-    if (override.length) return override;
-    return [NSHomeDirectory() stringByAppendingPathComponent:@".trafficlight/sessions"];
-}
-
-// The name you give a light lives outside its state file: `tl` rewrites that
-// file on every hook, so anything stored in it would be gone within the second.
-// This sidecar maps state-file basename -> your name for it, and only this
-// process ever writes it.
-static NSString *AliasFile(void) {
-    return [[StateDir() stringByDeletingLastPathComponent]
-            stringByAppendingPathComponent:@"names.json"];
-}
-
-static NSDictionary *Aliases(void) {
-    NSData *d = [NSData dataWithContentsOfFile:AliasFile()];
-    id obj = d ? [NSJSONSerialization JSONObjectWithData:d options:0 error:NULL] : nil;
-    return [obj isKindOfClass:NSDictionary.class] ? obj : @{};
-}
-
-static NSString *AliasKey(NSString *path) {
-    return [path.lastPathComponent stringByDeletingPathExtension];
-}
 
 // An empty name means "back to the directory name".
 static void SetAlias(NSString *key, NSString *name) {
@@ -52,14 +25,7 @@ static void SetAlias(NSString *key, NSString *name) {
     NSMutableDictionary *m = [Aliases() mutableCopy];
     if (name.length) m[key] = name; else [m removeObjectForKey:key];
     NSData *out = [NSJSONSerialization dataWithJSONObject:m options:0 error:NULL];
-    [out writeToFile:AliasFile() options:NSDataWritingAtomic error:NULL];
-}
-
-// What a row calls this session: the name you gave it, else the directory.
-// Shared with the HUD.
-NSString *DisplayName(NSDictionary *s) {
-    NSString *name = s[@"name"];
-    return name.length ? name : (s[@"project"] ?: @"?");
+    [out writeToFile:NamesFile() options:NSDataWritingAtomic error:NULL];
 }
 
 static NSString *Glyph(NSString *state) {
@@ -68,16 +34,6 @@ static NSString *Glyph(NSString *state) {
     if ([state isEqualToString:@"done"])    return @"🟡";
     if ([state isEqualToString:@"running"]) return @"🟢";
     return @"⚪";
-}
-
-// Sort order = how badly the state wants your attention.
-NSInteger Rank(NSString *state) {
-    if ([state isEqualToString:@"waiting"]) return 0;
-    if ([state isEqualToString:@"error"])   return 1;
-    if ([state isEqualToString:@"done"])    return 2;
-    if ([state isEqualToString:@"running"]) return 3;
-    if ([state isEqualToString:@"idle"])    return 4;
-    return 5;
 }
 
 // Shared with the HUD.
@@ -91,65 +47,31 @@ NSString *Label(NSString *state) {
     return state;
 }
 
-// What the light actually shows, after time-based decay of the recorded state.
-// A finish does not decay: yellow stays yellow until you go back to that
-// session. Only an actual Notification — a permission prompt, an idle nag —
-// turns a light red, because only then is the agent genuinely blocked on you.
-NSString *Effective(NSString *raw, NSTimeInterval age) {
-    if ([raw isEqualToString:@"running"] && age > kStaleAfter) return @"stale";
-    return raw;
-}
-
 NSString *HumanAge(NSTimeInterval s) {
     if (s < 60) return [NSString stringWithFormat:@"%ds", (int)s];
     if (s < 3600) return [NSString stringWithFormat:@"%dm", (int)(s / 60)];
     return [NSString stringWithFormat:@"%.1fh", s / 3600];
 }
 
+// Every light, minus the ones that have been dead long enough to forget. This
+// is the only process that deletes state files, so the prune lives here rather
+// than in the shared reader — a wedged agent must not be able to lose a record
+// just because something looked at it.
 static NSArray<NSDictionary *> *LoadSessions(void) {
     NSFileManager *fm = NSFileManager.defaultManager;
-    NSString *dir = StateDir();
-    NSMutableArray *out = [NSMutableArray array];
-    NSTimeInterval now = [NSDate date].timeIntervalSince1970;
-    NSDictionary *names = Aliases();
-
-    for (NSString *name in [fm contentsOfDirectoryAtPath:dir error:NULL]) {
-        if (![name hasSuffix:@".json"]) continue;
-        NSString *path = [dir stringByAppendingPathComponent:name];
-        NSData *d = [NSData dataWithContentsOfFile:path];
-        if (!d) continue;
-        NSDictionary *r = [NSJSONSerialization JSONObjectWithData:d options:0 error:NULL];
-        if (![r isKindOfClass:NSDictionary.class]) continue;
-
-        NSTimeInterval age = now - [r[@"updated"] doubleValue];
-        if (age > kPruneAfter) {
+    NSMutableArray *live = [NSMutableArray array];
+    for (NSDictionary *s in ReadSessions()) {
+        if ([s[@"age"] doubleValue] > kPruneAfter) {
             // The session is gone for good, so its name goes with it. Dismissing
             // a light does not: that one can come back on its next hook, and it
             // should come back under the name you gave it.
-            [fm removeItemAtPath:path error:NULL];
-            SetAlias(AliasKey(path), nil);
+            [fm removeItemAtPath:s[@"path"] error:NULL];
+            SetAlias(AliasKey(s[@"path"]), nil);
             continue;
         }
-
-        // age  = silence, drives the stale rule and pruning.
-        // held = how long the light has meant what it means, which is what the
-        //        row shows. Files written before `since` existed fall back.
-        NSTimeInterval since = [r[@"since"] doubleValue];
-        NSMutableDictionary *m = [r mutableCopy];
-        m[@"path"] = path;
-        m[@"age"] = @(age);
-        m[@"held"] = @(since > 0 ? now - since : age);
-        m[@"effective"] = Effective(r[@"state"] ?: @"idle", age);
-        NSString *alias = names[AliasKey(path)];
-        if ([alias isKindOfClass:NSString.class] && alias.length) m[@"name"] = alias;
-        [out addObject:m];
+        [live addObject:s];
     }
-
-    return [out sortedArrayUsingComparator:^NSComparisonResult(NSDictionary *a, NSDictionary *b) {
-        NSInteger ra = Rank(a[@"effective"]), rb = Rank(b[@"effective"]);
-        if (ra != rb) return ra < rb ? NSOrderedAscending : NSOrderedDescending;
-        return [a[@"held"] doubleValue] < [b[@"held"] doubleValue] ? NSOrderedAscending : NSOrderedDescending;
-    }];
+    return live;   // ReadSessions already sorted them by urgency.
 }
 
 // The whole menu bar string, given the sessions and the blink phase. Pure, so
@@ -157,23 +79,45 @@ static NSArray<NSDictionary *> *LoadSessions(void) {
 NSString *BarTitle(NSArray<NSDictionary *> *sessions, BOOL flashOn) {
     // Only sessions doing something get a dot. Idle and stale ones would be a
     // meaningless row of white dots; they stay listed in the dropdown instead.
-    NSMutableString *dots = [NSMutableString string];
-    NSUInteger shown = 0, active = 0;
+    NSMutableArray *busy = [NSMutableArray array];
     for (NSDictionary *s in sessions) {
         NSString *st = s[@"effective"];
-        if (!([st isEqualToString:@"waiting"] || [st isEqualToString:@"error"] ||
-              [st isEqualToString:@"done"] || [st isEqualToString:@"running"])) continue;
-        active++;
-        if (shown >= kMaxDots) continue;
+        if ([st isEqualToString:@"waiting"] || [st isEqualToString:@"error"] ||
+            [st isEqualToString:@"done"] || [st isEqualToString:@"running"])
+            [busy addObject:s];
+    }
+
+    // Which of them fit. Urgency order, until the row is full — except that
+    // every agent gets its most urgent light in first, so no one agent can push
+    // another out of the row entirely. Without that, five Claude sessions
+    // restarting every few seconds take the whole row: they keep sorting to the
+    // front of "running", and the Cursor conversation that has been going
+    // steadily for ten minutes ends up inside the +N. That is exactly backwards
+    // — the row is meant to be the shape of what is happening, and one agent's
+    // churn is not it.
+    NSMutableIndexSet *fit = [NSMutableIndexSet indexSet];
+    NSMutableSet *spoken = [NSMutableSet set];
+    for (NSUInteger i = 0; i < busy.count && fit.count < kMaxDots; i++) {
+        NSString *agent = busy[i][@"agent"] ?: @"";
+        if ([spoken containsObject:agent]) continue;
+        [spoken addObject:agent];
+        [fit addIndex:i];
+    }
+    for (NSUInteger i = 0; i < busy.count && fit.count < kMaxDots; i++) [fit addIndex:i];
+
+    NSMutableString *dots = [NSMutableString string];
+    [fit enumerateIndexesUsingBlock:^(NSUInteger i, BOOL *stop) {
+        NSDictionary *s = busy[i];
+        NSString *st = s[@"effective"];
         // A fresh finish blinks, so it catches your eye in peripheral vision;
         // after a few seconds it settles into a steady yellow you can ignore
         // until you're ready.
         BOOL blinkOff = [st isEqualToString:@"done"] && !flashOn &&
                         [s[@"held"] doubleValue] < kBlinkFor;
         [dots appendString:blinkOff ? @"⚪" : Glyph(st)];
-        shown++;
-    }
-    if (active > shown) [dots appendFormat:@"+%lu", (unsigned long)(active - shown)];
+    }];
+    if (busy.count > fit.count)
+        [dots appendFormat:@"+%lu", (unsigned long)(busy.count - fit.count)];
     if (dots.length == 0) [dots appendString:sessions.count ? @"⚪" : @"○"];
     return dots;
 }
@@ -363,7 +307,7 @@ void PromptRename(NSString *path, NSString *defaultName, NSString *currentName) 
 
 - (void)renameOne:(NSMenuItem *)sender {
     NSDictionary *s = sender.representedObject;
-    PromptRename(s[@"path"], s[@"project"], s[@"name"]);
+    PromptRename(s[@"path"], DefaultName(s), s[@"name"]);
     [self tick];
 }
 

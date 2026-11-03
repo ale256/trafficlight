@@ -5,7 +5,8 @@
 ### One light per live agent session, in your macOS menu bar.
 
 Claude Code · Codex · Cursor — including Cursor's Remote‑SSH windows.<br>
-No daemon, no network, no telemetry. Two small binaries and a folder of JSON.
+No daemon, no telemetry, nothing on the network unless you ask.<br>
+Two small binaries and a folder of JSON.
 
 [![macOS 13+](https://img.shields.io/badge/macOS-13%2B-1d1d1f?logo=apple&logoColor=white)](#install)
 [![tests](https://github.com/ale256/trafficlight/actions/workflows/test.yml/badge.svg)](https://github.com/ale256/trafficlight/actions/workflows/test.yml)
@@ -37,7 +38,12 @@ means it cannot move at all until you answer something.
 Lights are sorted by urgency, so the session that is blocking on you is always
 leftmost. Idle sessions get no dot in the menu bar — they'd just be a
 meaningless row of white — but they stay listed in the dropdown and the panel.
-More than eight busy sessions collapse into a `+N`.
+More than eight busy sessions collapse into a `+N` — except that every agent
+keeps at least one dot, so a swarm of sessions under one of them cannot push
+another out of the row entirely. Without that rule, five Claude sessions
+restarting every few seconds take the whole strip: they keep sorting to the
+front of "running", and the Cursor conversation that has been going steadily for
+ten minutes ends up inside the `+N`, which is exactly the light you wanted.
 
 ## Install
 
@@ -69,8 +75,10 @@ Start an agent and it lights up.
 | `~/.claude/settings.json` | Claude Code hook entries, merged into whatever is already there |
 | `~/.codex/config.toml` | a `notify` line, only if `~/.codex` already exists |
 | `~/.trafficlight/` | session state, your names for lights, the event log |
+| `~/.trafficlight/serve-token` | the key to the phone page, written the first time you run `tl serve` |
 
 Nothing leaves the machine, and nothing is written outside your home directory.
+`tl serve` is the one thing here that opens a socket, and only while you run it.
 
 </details>
 
@@ -108,7 +116,10 @@ taking focus. Toggle it from the menu bar under **Desktop panel**.
   label, so a couple of Claude Code sessions and a Cursor window read as two
   blocks rather than a shuffled list. Blocks keep the urgency order — the one
   holding the loudest light is still on top — and the labels only appear once
-  there is more than one app on the panel.
+  there is more than one app on the panel. When there are more lights than rows,
+  the rows go out one at a time, so every block has a row before any block has a
+  second: ten Claude sessions cannot take a ten-row panel and leave the Cursor
+  block off it entirely, header and all.
 - **Resize** it from the grip in the bottom-right corner: sideways sets the
   width, up and down sets how many rows the panel will show. The height itself
   is never yours to set — the panel is always exactly as tall as the rows it is
@@ -123,23 +134,73 @@ taking focus. Toggle it from the menu bar under **Desktop panel**.
 
 ## Naming a light
 
-By default a row is called after the directory the session is running in, which
-stops being useful the moment two sessions share one repo. Right-click either a
-panel row or the menu bar's *Rename one light* list and type something; leave the
-box empty to go back to the directory name.
+A row is called what its window is called. The Claude desktop app titles a
+session after its first turn (and you can rename it there, or with `/rename` in
+a terminal), the Codex app names each thread, and Cursor titles its
+conversations — a light carries that name, with the directory in small type
+beside it, because four sessions in one repo are four rows called `dpsk`
+otherwise. A session with no title of its own is called after its directory.
+Right-click either a panel row or the menu bar's *Rename one light* list and
+type something; leave the box empty to go back to the window's own name.
 
 Names are kept in `~/.trafficlight/names.json`, keyed by state file — not in the
 state file itself, which `tl` overwrites on every single hook. So the name sticks
 through the session's whole life, survives dismissing the light (it comes back
 named on the next hook), and is dropped only when the record is pruned for good
 after 12h. Claude sessions are keyed by session id, so a name belongs to that
-one session; Codex has no session id, so a name there belongs to the directory.
-Cursor lights are keyed by conversation, and already arrive with a name of their
-own — renaming one overrides that.
+one session; Codex lights are keyed by thread, Cursor lights by conversation.
+Renaming a light overrides whatever its window is called.
 
 Dismissing a light deletes its state file. A session that is still alive lights
 up again on its next hook — which is the point: it comes back when there is
 something new to say.
+
+## Your phone
+
+The same lights in a browser, over your own network. Nothing is installed on the
+phone and nothing is signed:
+
+```bash
+tl serve
+```
+
+That prints a QR code and holds the terminal. Point the camera at it and the page
+is live: a strip of dots and one row per session, in the same order and the same
+colours as the menu bar. **Share › Add to Home Screen** makes it full-screen, and
+an old iPhone on a stand becomes a desk light for the price of the stand.
+
+- **Tap the header** to cycle brightness — full, half, barely there. A light on a
+  desk gets asked exactly one question at midnight, and it is *less*.
+- **Tap ✕** on a row to dismiss that light, with the same meaning it has in the
+  menu bar: a session that is still alive comes back on its next hook.
+- The screen is kept awake while the page is in front.
+
+It is a screen, not a notification. Put Safari in the background and the lights
+stop arriving; waking the phone brings them back within the second. Getting a
+light onto the lock screen means a signed app and a Live Activity, which is a
+different project.
+
+A frame goes out once a second, and the page drains its own colours — grey, with
+a red *disconnected* — after three seconds of silence. That is the 15-minute
+stale rule again, and it matters more here: a phone across the room has no other
+way to tell you it stopped listening, and a light that is confidently wrong is
+worse than no light at all.
+
+### What it opens
+
+This is the only part of TrafficLight that touches the network. Nothing starts it
+for you — not the installer, not the login item — and it stops when you Ctrl-C.
+
+It listens on port 8787 on every interface, so anything on that Wi-Fi can reach
+the port. The URL therefore carries a token, generated on first use and kept in
+`~/.trafficlight/serve-token`; a request without it gets a 401 and nothing else.
+One shared secret over plain HTTP is enough for a home or an office desk. It is
+not café Wi-Fi material.
+
+```bash
+tl serve --port 9000        # somewhere else
+tl serve --no-qr            # just print the URL
+```
 
 ## Shell
 
@@ -147,6 +208,7 @@ something new to say.
 tl list     # current state as text
 tl log      # what the hooks actually reported, newest last
 tl cursor   # one pass over Cursor's state database (the app runs this for you)
+tl serve    # the lights in a browser, for a phone on the same network
 tl clear    # wipe all lights
 tl dir      # where the state files live
 ```
@@ -196,8 +258,22 @@ State is derived from which hook fired:
 | `UserPromptSubmit`, `PreToolUse`, `PostToolUse`, `PreCompact` | 🟢 working |
 | `PostToolUse` with an error in `tool_response` | 🟣 error |
 | `Notification` (permission prompt, idle nag) | 🔴 waiting |
+| `PreToolUse` for `AskUserQuestion` or `ExitPlanMode` | 🔴 waiting |
 | `Stop`, `SubagentStop` after the turn, Codex `agent-turn-complete` | 🟡 finished |
 | `SessionEnd` | light removed |
+
+A question is a red light the moment it is asked. The turn is still open while
+`AskUserQuestion` waits for you — no `Stop` fires, and the idle `Notification` is
+a minute away — but the agent cannot move, which is exactly what red means; the
+row shows the question itself. Your answer is the `PostToolUse` that turns it
+green again. A plan waiting for approval is the same light.
+
+The name on a row is read on every hook as well. Claude Code writes the title you
+see in the sidebar into the session's transcript as a `custom-title` line and
+rewrites it there each turn, and every hook names the transcript, so `tl` reads
+the last of those off the transcript's tail — all of it only on the first hook
+of a session it has no record of. That is why the title arrives a turn after
+the light does, and why a rename shows up on the next hook rather than at once.
 
 Each record also carries whether the **turn** is still going: `UserPromptSubmit`
 starts one, `Stop` ends one. It matters because hooks keep firing after a turn
@@ -257,17 +333,58 @@ directory two of them share — and `subtitle`, which becomes the detail line. A
 remote workspace gets no cwd, since its path means nothing on this machine and
 there is nothing here to reveal.
 
+### What is still running
+
+The database says nothing about a command that outlives the turn that started
+it — which is the one you would most want to be told about. The conversation
+goes quiet, its light turns 🟡, and the training run it kicked off an hour ago
+is still going.
+
+Cursor writes every command its agent runs to a file of its own:
+
+```
+~/.cursor/projects/<project>/terminals/<shell>.txt
+```
+
+A short front matter block — pid, cwd, command, title, `started_at` — and then
+that command's output as it arrives. The block is padded to a fixed width and
+rewritten in place, so `status:` appears the moment the command ends and nothing
+below it moves. A file with a command and no status is the file's own word that
+it is still running, and it becomes the detail line of every light in that
+directory: `running: Training a model`, or `2 running: …` when there is more
+than one. Matching is on the directory the command runs in, not on the project
+folder's name — the name is a mangling of the path we would have to reproduce
+exactly, and the file states the path itself.
+
+That word alone is not enough. Cursor quitting mid-command leaves a file saying
+`running` for ever, so the pid gets asked too — and asked properly: pids are
+recycled and one of these files can outlive its process by months, so whatever
+holds the number now has to have existed by the time the command was launched.
+Files last written before this boot are skipped without being opened, which is
+what keeps a three-second poll off a few hundred dead ones.
+
+Local commands only, necessarily: a Remote-SSH window writes these files on the
+far end.
+
 Because Cursor keeps the flags honest, its lights need no dismissing: a
 conversation stops being a light the moment you read it. Anything Cursor no
 longer claims is swept up on the next pass, so `tl cursor` is the whole truth
 about Cursor every time it runs rather than an increment on the last run.
 
 The menu bar app runs it every three seconds — it is already awake twice a
-second, so it does the asking, but `tl` still does the writing. `updated` follows
-the row's own pulse (`lastUpdatedAt`, plus the subtitle changing as tools run)
-rather than the clock, so a conversation abandoned mid-run — `unfinishedRunAt`
-left set, nothing moving — ages out on the ordinary 15-minute stale rule instead
-of glowing green for ever.
+second, so it does the asking, but `tl` still does the writing.
+
+The freshness a Cursor light ages out on is Cursor's, not the row's. A
+conversation can spend twenty minutes inside one long tool call without Cursor
+rewriting either its `lastUpdatedAt` or its subtitle, so a row that looks frozen
+is not the same as a session that has gone quiet — read it that way and the light
+goes ⚪ stale underneath something that is still working, which is exactly what it
+did before this rule. What silence really looks like is Cursor being gone, and
+its database says so: it is written constantly while the app is open. So the
+modification time of `state.vscdb` (its `-wal`, in practice) is the last moment
+we can say Cursor was there, and it dates every row in the file. When Cursor
+quits, that stops moving, and every light it owns ages out on the ordinary
+15-minute rule.
 
 Cursor's hook events still arrive, and are dropped on the floor. Two writers on
 one record would only fight over the clock.
@@ -275,9 +392,11 @@ one record would only fight over the clock.
 ## Codex
 
 Codex has no per-turn hooks, only a `notify` program, so its light shows 🟡 when
-a turn ends but never 🟢 while it works. It also passes no session id or working
-directory, so the reporter falls back to `basename-hash(cwd)` — one light per
-project directory rather than per session.
+a turn ends but never 🟢 while it works. The payload names the thread, so there
+is one light per thread, called what the Codex app calls it — one lookup in the
+app's own `~/.codex/state_*.sqlite`. If something else already owns the `notify`
+line and passes events on to `tl` (the Codex app's Computer Use client chains
+the previous `notify` behind its own), the installer leaves that line alone.
 
 ## Wiring up another agent
 
@@ -314,6 +433,16 @@ gave that light. It also builds a fixture `composerHeaders` database and points
 Remote-SSH conversation lights up with nothing to reveal, that subagent and
 archived rows are not sessions of yours, and that a light Cursor no longer claims
 is swept up.
+
+[`test/serve_test.sh`](test/serve_test.sh) starts `tl serve` on a real socket and
+asks it what the browser would: that the frame is sorted and decayed by the same
+shared rules, that the wrong token gets a 401, that the stream actually sends
+frames, and that a dismiss deletes exactly the one state file it names and no
+path it does not.
+
+The rules a light is read by — where the files are, when green goes stale, which
+colour outranks which — live in [`src/session.m`](src/session.m), which both
+binaries link. There is nowhere for the menu bar and the phone to disagree.
 
 Both binaries honour `TL_DIR`, so you can run a whole second world of lights
 without touching the real one.

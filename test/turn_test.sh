@@ -76,9 +76,11 @@ else printf 'FAIL %-38s got %s want 实验 A\n' "a named light keeps its name" "
 # window, whose agent runs on a machine our hooks were never installed on.
 echo
 export TL_CURSOR_DB="$(dirname "$TL_DIR")/state.vscdb"
+export TL_CURSOR_PROJECTS="$(dirname "$TL_DIR")/projects"
 WS="/tmp/proj/parser"
+WS2="/tmp/proj/builder"
 
-python3 - "$TL_CURSOR_DB" "$WS" <<'FIXTURE'
+python3 - "$TL_CURSOR_DB" "$WS" "$WS2" <<'FIXTURE'
 import sqlite3, sys, json, time
 db, ws = sys.argv[1], sys.argv[2]
 now = int(time.time() * 1000)
@@ -94,9 +96,11 @@ def row(cid, name, updated=now, archived=0, subagent=0, uri=None, **flags):
               (cid, "w", now, updated, archived, subagent, 0, 0, json.dumps(v)))
 
 LOCAL  = {"scheme": "file", "path": ws}
+LOCAL2 = {"scheme": "file", "path": sys.argv[3]}
 REMOTE = {"scheme": "vscode-remote", "path": "/home/dev/parser",
           "authority": "ssh-remote+devbox"}
 row("run1",    "Fix the parser",     uri=LOCAL,  unfinishedRunAt=now)
+row("many1",   "Building",           uri=LOCAL2, unfinishedRunAt=now)
 row("remote1", "Server access",      uri=REMOTE, unfinishedRunAt=now)
 row("block1",  "Needs permission",   uri=LOCAL,  hasBlockingPendingActions=True)
 row("unread1", "Finished, unread",   uri=LOCAL,  hasUnreadMessages=True)
@@ -105,6 +109,11 @@ row("sub1",    "A subagent",         uri=LOCAL,  subagent=1, unfinishedRunAt=now
 row("arch1",   "Archived",           uri=LOCAL,  archived=1, unfinishedRunAt=now)
 row("old1",    "Yesterday",          uri=LOCAL,  updated=now - 13 * 3600 * 1000,
                                      unfinishedRunAt=now)
+# A conversation twenty minutes into one long tool call: Cursor rewrites neither
+# its stamp nor its subtitle for the whole run, so the row looks frozen even
+# though it is the busiest thing on the machine.
+row("long1",   "Training a model",   uri=LOCAL,  updated=now - 40 * 60 * 1000,
+                                     unfinishedRunAt=now - 40 * 60 * 1000)
 c.commit()
 FIXTURE
 
@@ -137,6 +146,77 @@ want "nor is an archived one"             "$(get "$TL_DIR/cursor-arch1.json" sta
 want "nor one from yesterday"             "$(get "$TL_DIR/cursor-old1.json" state)"    "(no file)"
 want "and a dropped light is swept up"    "$(get "$TL_DIR/cursor-vanished.json" state)" "(no file)"
 
+# The freshness a light ages out on is Cursor's, not the row's. A row can sit
+# still for the length of a long tool call; as long as Cursor is writing to its
+# database, that is not silence, and the light must not go stale underneath a
+# session that is still working.
+age() { python3 -c "import json,time; print(int(time.time() - json.load(open('$1'))['updated']))"; }
+fresh="$(age "$TL_DIR/cursor-long1.json")"
+if (( fresh < 60 )); then printf 'ok   %-38s %ss old\n' "a long run stays fresh" "$fresh"
+else printf 'FAIL %-38s %ss old, would go stale\n' "a long run stays fresh" "$fresh"; failures=$((failures + 1)); fi
+
+# And when Cursor is gone, its database stops moving and every light it owns
+# ages out on the ordinary rule.
+touch -t "$(date -v-30M +%Y%m%d%H%M)" "$TL_CURSOR_DB"
+"$TL" cursor
+gone="$(age "$TL_DIR/cursor-long1.json")"
+if (( gone > 1500 )); then printf 'ok   %-38s %ss old\n' "a closed Cursor ages out" "$gone"
+else printf 'FAIL %-38s %ss old, would never go stale\n' "a closed Cursor ages out" "$gone"; failures=$((failures + 1)); fi
+
+# Cursor writes every command its agent runs to a file of its own, and rewrites
+# that file's header the moment the command ends. A header with a command, no
+# status, and a pid still answering is therefore work that is still going —
+# which is the half a conversation's own row never says, because the command
+# that matters is exactly the one that outlives the turn that started it.
+echo
+now_iso="$(date -u +%Y-%m-%dT%H:%M:%S.000Z)"
+ago_iso="$(date -u -v-1M +%Y-%m-%dT%H:%M:%S.000Z)"
+sleep 0 & dead=$!; wait $dead     # a pid that is definitely nobody's any more
+
+term() {  # term <project> <id> <cwd> <pid> <started> <title> [status]
+  local dir="$TL_CURSOR_PROJECTS/$1/terminals"
+  mkdir -p "$dir"
+  {
+    echo "---"
+    echo "pid: $4"
+    echo "cwd: \"$3\""
+    echo "command: \"python train.py --epochs 200\""
+    echo "title: \"$6\""
+    if [[ -n "${7:-}" ]]; then echo "status: $7   "; fi
+    echo "started_at: $5"
+    echo "running_for_ms: 1000   "
+    echo "---"
+    echo "epoch 1/200"
+  } > "$dir/$2.txt"
+}
+
+term p1 100 "$WS"  $$     "$now_iso" "Training a model"
+term p1 101 "$WS"  $$     "$now_iso" "Yesterday's build"  succeeded
+term p1 102 "$WS"  $dead  "$now_iso" "Killed with Cursor"
+term p1 103 "$WS"  $$     "2020-01-01T00:00:00.000Z" "Somebody else's pid"
+term p2 200 "$WS2" $$     "$now_iso" "Serving the docs"
+term p2 201 "$WS2" $$     "$ago_iso" "Watching the tests"
+# The terminal you opened yourself: a pid and a directory, no command. Never the
+# agent's, so never a row's business.
+mkdir -p "$TL_CURSOR_PROJECTS/p1/terminals"
+printf -- '---\npid: %s\ncwd: %s\n---\n' $$ "$WS" > "$TL_CURSOR_PROJECTS/p1/terminals/1.txt"
+
+# Four files in that project, one of them running: the finished one, the one
+# whose pid died with Cursor, and the one whose pid now belongs to somebody
+# else all have to drop out for this to read singular.
+"$TL" cursor
+want "a running command outranks the row" "$(get "$TL_DIR/cursor-run1.json" detail)" \
+     "running: Training a model"
+# The one that pays for all of this: the conversation is finished and yellow,
+# and the run it started is still going.
+want "a finished light still says so"     "$(get "$TL_DIR/cursor-unread1.json" detail)" \
+     "running: Training a model"
+want "two of them count, newest first"    "$(get "$TL_DIR/cursor-many1.json" detail)" \
+     "2 running: Serving the docs"
+# Nothing in that directory is running, so the row goes back to saying what the
+# conversation last did.
+want "a remote command is not ours"       "$(get "$TL_DIR/cursor-remote1.json" detail)" "Read a.py"
+
 # Cursor also runs Claude Code's hook line verbatim. Those events are dropped on
 # the floor: the database says it better, and two writers on one record would
 # fight over the clock.
@@ -149,6 +229,76 @@ want "not under cursor's name either"     "$(get "$TL_DIR/cursor-h1.json" state)
 printf '{"session_id":"cc1","cwd":"/tmp/proj"}' | "$TL" report --agent claude --event UserPromptSubmit
 want "claude is untouched"                "$(get "$TL_DIR/claude-cc1.json" agent)"     claude
 want "and still named for its directory"  "$(get "$TL_DIR/claude-cc1.json" project)"   proj
+
+# A window with a name of its own is called by it. Claude Code writes the title
+# you see in the sidebar into the transcript — rewritten every turn — and every
+# hook names the transcript, so the light reads it off the tail.
+echo
+TR="$(dirname "$TL_DIR")/transcript.jsonl"
+printf '{"type":"summary","summary":"x"}\n{"type":"custom-title","customTitle":"评估 DeepSeek","sessionId":"t1"}\n{"type":"user","message":"hi"}\n' > "$TR"
+hook() {  # hook <session> <event>
+  printf '{"session_id":"%s","cwd":"/tmp/proj","transcript_path":"%s"}' "$1" "$TR" \
+    | "$TL" report --agent claude --event "$2"
+}
+hook t1 UserPromptSubmit
+want "a titled window is called by it"    "$(get "$TL_DIR/claude-t1.json" title)"   "评估 DeepSeek"
+want "the directory is still on record"   "$(get "$TL_DIR/claude-t1.json" project)" proj
+want "and tl list says the title"         "$("$TL" list | grep -c '评估 DeepSeek')" 1
+# Renamed mid-session: the newest line wins, with its escapes undone.
+printf '{"type":"custom-title","customTitle":"Round \\"two\\"","sessionId":"t1"}\n' >> "$TR"
+hook t1 PreToolUse
+want "a rename shows on the next hook"    "$(get "$TL_DIR/claude-t1.json" title)"   'Round "two"'
+# A title at the very top of a long transcript — the first hook of a resumed
+# session — is found by reading back as far as it takes. After that only the
+# tail is read, and a tail with no title in it keeps the one on record.
+{ printf '{"type":"custom-title","customTitle":"deep","sessionId":"t2"}\n'
+  head -c 600000 /dev/zero | tr '\0' 'x'; printf '\n'; } > "$TR"
+hook t2 UserPromptSubmit
+want "a title far back is still found"    "$(get "$TL_DIR/claude-t2.json" title)"   deep
+hook t2 PreToolUse
+want "and kept while only the tail is read" "$(get "$TL_DIR/claude-t2.json" title)" deep
+# No transcript, no title: the row falls back to the directory on its own.
+printf '{"session_id":"t3","cwd":"/tmp/proj"}' | "$TL" report --agent claude --event UserPromptSubmit
+want "no title means the directory"       "$(get "$TL_DIR/claude-t3.json" title)"   ""
+
+# A question is a red light. The turn is still open while AskUserQuestion waits
+# for you, so no Stop fires and the idle Notification is a minute away — but the
+# agent cannot move, which is exactly what red means.
+echo
+printf '{"session_id":"q1","cwd":"/tmp/proj","tool_name":"AskUserQuestion","tool_input":{"questions":[{"question":"Which fix first?"}]}}' \
+  | "$TL" report --agent claude --event PreToolUse
+want "a question blocks on you"           "$(get "$TL_DIR/claude-q1.json" state)"  waiting
+want "and the row says what it asked"     "$(get "$TL_DIR/claude-q1.json" detail)" "Which fix first?"
+printf '{"session_id":"q1","cwd":"/tmp/proj","tool_name":"AskUserQuestion","tool_response":{}}' \
+  | "$TL" report --agent claude --event PostToolUse
+want "your answer gets it moving again"   "$(get "$TL_DIR/claude-q1.json" state)"  running
+printf '{"session_id":"q1","cwd":"/tmp/proj","tool_name":"ExitPlanMode"}' \
+  | "$TL" report --agent claude --event PreToolUse
+want "so does a plan awaiting approval"   "$(get "$TL_DIR/claude-q1.json" state)"  waiting
+printf '{"session_id":"q1","cwd":"/tmp/proj","tool_name":"Bash"}' \
+  | "$TL" report --agent claude --event PreToolUse
+want "an ordinary tool call is green"     "$(get "$TL_DIR/claude-q1.json" state)"  running
+
+# Codex's notify names the thread, and the Codex app keeps that thread's title
+# in its own database — so the light is one per thread, called what the app
+# calls it, rather than one per directory called after the folder.
+echo
+export TL_CODEX_DB="$(dirname "$TL_DIR")/state_5.sqlite"
+python3 - "$TL_CODEX_DB" <<'CODEX'
+import sqlite3, sys
+c = sqlite3.connect(sys.argv[1])
+c.execute("CREATE TABLE threads (id TEXT PRIMARY KEY, title TEXT NOT NULL, name TEXT, cwd TEXT NOT NULL)")
+c.execute("INSERT INTO threads VALUES ('th1', 'what is jev', 'Define jev', '/tmp/proj')")
+c.execute("INSERT INTO threads VALUES ('th2', '如果我有创业经历，那我找实习的简历里要写吗\n第二行', '', '/tmp/proj')")
+c.commit()
+CODEX
+"$TL" report --agent codex --event agent-turn-complete \
+  '{"type":"agent-turn-complete","thread-id":"th1","cwd":"/tmp/proj"}'
+want "a codex light is one per thread"    "$(get "$TL_DIR/codex-th1.json" state)" done
+want "named what the Codex app calls it"  "$(get "$TL_DIR/codex-th1.json" title)" "Define jev"
+"$TL" report --agent codex --event agent-turn-complete \
+  '{"type":"agent-turn-complete","thread-id":"th2","cwd":"/tmp/proj"}'
+want "an unnamed thread uses its first line" "$(get "$TL_DIR/codex-th2.json" title)" "如果我有创业经历，那我找实习的简历里要写吗"
 
 # Interface strings follow the system language, or TL_LANG when it is set. The
 # one string `tl` renders itself is the label for a session with no project.

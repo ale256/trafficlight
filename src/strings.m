@@ -36,7 +36,9 @@ static NSDictionary *ZH(void) {
         @"OK":     @"确定",
         @"Cancel": @"取消",
         // reporter
-        @"no directory": @"无目录",
+        @"no directory":   @"无目录",
+        @"running: %@":    @"仍在跑:%@",
+        @"%lu running: %@": @"%lu 个仍在跑:%@",
     }; });
     return t;
 }

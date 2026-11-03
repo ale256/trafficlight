@@ -7,6 +7,7 @@
 // corner grip to set how wide it is and how many rows it will show.
 
 #import "hud.h"
+#import "session.h"
 #import "strings.h"
 
 static const CGFloat kRowH   = 26;
@@ -71,6 +72,28 @@ static NSString *AgentOf(NSDictionary *session) {
 // nothing moves. So the top block is still the one shouting loudest, and a
 // second session of the same app sits with its own kind instead of wherever its
 // clock happened to put it.
+// How many rows each block gets out of a panel that cannot hold them all. Round
+// by round, one row at a time, so every block has a row before any block has a
+// second. Spending the budget in order instead — the whole of the first group,
+// then whatever is left — is how ten Claude sessions take a ten-row panel and
+// the Cursor block vanishes from it entirely, header and all, which is the one
+// block you would have opened the panel to look at.
+NSArray<NSNumber *> *RowQuota(NSArray<NSArray *> *groups, NSUInteger budget) {
+    NSMutableArray<NSNumber *> *quota = [NSMutableArray array];
+    for (NSUInteger i = 0; i < groups.count; i++) [quota addObject:@0];
+    for (BOOL gave = YES; gave && budget; ) {
+        gave = NO;
+        for (NSUInteger i = 0; i < groups.count && budget; i++) {
+            NSUInteger got = quota[i].unsignedIntegerValue;
+            if ([groups[i] count] <= got) continue;
+            quota[i] = @(got + 1);
+            budget--;
+            gave = YES;
+        }
+    }
+    return quota;
+}
+
 static NSArray<NSArray<NSDictionary *> *> *GroupByAgent(NSArray<NSDictionary *> *sessions) {
     NSMutableArray<NSString *> *order = [NSMutableArray array];
     NSMutableDictionary<NSString *, NSMutableArray *> *byAgent = [NSMutableDictionary dictionary];
@@ -695,12 +718,13 @@ SETTER(Status, status)
     // group that gets nothing gets no header either.
     NSMutableArray<NSDictionary *> *shown = [NSMutableArray array];
     NSMutableArray<NSArray *> *blocks = [NSMutableArray array];   // what each header covers
-    for (NSArray<NSDictionary *> *g in groups) {
-        if (shown.count >= _maxRows) break;
-        NSArray *take = g.count > _maxRows - shown.count
-            ? [g subarrayWithRange:NSMakeRange(0, _maxRows - shown.count)] : g;
-        [blocks addObject:take];
-        [shown addObjectsFromArray:take];
+    NSArray<NSNumber *> *quota = RowQuota(groups, _maxRows);
+    for (NSUInteger i = 0; i < groups.count; i++) {
+        NSUInteger take = quota[i].unsignedIntegerValue;
+        if (take == 0) continue;
+        NSArray *rows = [groups[i] subarrayWithRange:NSMakeRange(0, take)];
+        [blocks addObject:rows];
+        [shown addObjectsFromArray:rows];
     }
 
     // Grow or shrink the view pools, then refill them. Views redraw only on change.
@@ -745,10 +769,17 @@ SETTER(Status, status)
             y += kRowH;
             row.state  = state;
             row.title   = DisplayName(s);
-            row.project = s[@"project"] ?: @"?";
+            row.project = DefaultName(s);
             row.name    = s[@"name"];
-            // Under a header the agent name is already said once, above.
-            row.agent  = headed ? @"" : (s[@"agent"] ?: @"");
+            // The small print after the title. A row called by its window's
+            // title still wants its directory somewhere, so that goes here;
+            // the agent's name joins it unless a header already said it.
+            NSString *dir = s[@"project"] ?: @"";
+            if ([dir isEqualToString:row.title]) dir = @"";
+            NSString *agent = headed ? @"" : (s[@"agent"] ?: @"");
+            row.agent  = (agent.length && dir.length)
+                       ? [NSString stringWithFormat:@"%@ · %@", agent, dir]
+                       : (dir.length ? dir : agent);
             row.status = [NSString stringWithFormat:@"%@ %@", Label(state),
                                                     HumanAge([s[@"held"] doubleValue])];
             row.cwd    = s[@"cwd"];

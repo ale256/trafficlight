@@ -54,11 +54,14 @@ fi
 
 echo "==> building"
 mkdir -p "$REPO/build"
-clang -fobjc-arc -O2 -framework Foundation -lsqlite3 \
-      -o "$REPO/build/tl" "$REPO/src/tl.m" "$REPO/src/strings.m"
+clang -fobjc-arc -O2 -framework Foundation -framework CoreImage \
+      -framework CoreGraphics -lsqlite3 \
+      -o "$REPO/build/tl" "$REPO/src/tl.m" "$REPO/src/serve.m" \
+      "$REPO/src/session.m" "$REPO/src/strings.m"
 clang -fobjc-arc -O2 -framework AppKit -framework Foundation \
       -o "$REPO/build/trafficlight" \
-      "$REPO/src/trafficlight.m" "$REPO/src/hud.m" "$REPO/src/strings.m"
+      "$REPO/src/trafficlight.m" "$REPO/src/hud.m" "$REPO/src/session.m" \
+      "$REPO/src/strings.m"
 
 echo "==> installing CLI -> $BIN"
 mkdir -p "$(dirname "$BIN")"
@@ -132,6 +135,12 @@ if not os.path.isdir(os.path.dirname(path)):
     print("   ~/.codex missing, skipped"); sys.exit(0)
 text = open(path).read() if os.path.exists(path) else ""
 line = 'notify = ["%s", "report", "--agent", "codex", "--event", "agent-turn-complete"]\n' % tl
+# Something else may own the notify line and already pass events on to us —
+# the Codex app's Computer Use client chains the previous notify behind its own
+# — and the chained path is JSON inside TOML, slashes escaped. Leave that alone.
+have = re.search(r'(?m)^notify\s*=.*$', text)
+if have and tl in have.group(0).replace("\\", ""):
+    print("   notify already reaches tl, left as is"); sys.exit(0)
 text = re.sub(r'(?m)^notify\s*=.*\n', '', text)   # replace any previous notify
 # Top-level keys have to sit above the first [table] header.
 m = re.search(r'(?m)^\[', text)

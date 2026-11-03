@@ -2,11 +2,13 @@
 // Built by test/run.sh, which compiles trafficlight.m with main() renamed away.
 
 #import <AppKit/AppKit.h>
+#import "../src/hud.h"
 
 extern NSString *BarTitle(NSArray<NSDictionary *> *sessions, BOOL flashOn);
 extern NSString *Effective(NSString *raw, NSTimeInterval age);
 extern NSInteger Rank(NSString *state);
 extern NSString *DisplayName(NSDictionary *session);
+extern NSString *DefaultName(NSDictionary *session);
 
 static int failures = 0;
 
@@ -56,6 +58,44 @@ int main(void) { @autoreleasepool {
     expect(@"more than eight collapse", BarTitle(fixture(many), YES),
            @"🟢🟢🟢🟢🟢🟢🟢🟢+1");
 
+    // One agent's churn must not take the whole row. Nine Claude sessions and
+    // one Cursor conversation: the Cursor light sorts last and would fall into
+    // the +N, which is the one light you would actually have wanted to see.
+    NSMutableArray *crowd = [NSMutableArray array];
+    for (int i = 0; i < 9; i++)
+        [crowd addObject:@{@"effective": @"running", @"held": @(1), @"agent": @"claude"}];
+    [crowd addObject:@{@"effective": @"running", @"held": @(600), @"agent": @"cursor"}];
+    expect(@"every agent keeps one dot", BarTitle(crowd, YES),
+           @"🟢🟢🟢🟢🟢🟢🟢🟢+2");
+    // And the light it keeps is that agent's most urgent one.
+    NSMutableArray *mixed = [NSMutableArray array];
+    for (int i = 0; i < 8; i++)
+        [mixed addObject:@{@"effective": @"waiting", @"held": @(1), @"agent": @"claude"}];
+    [mixed addObject:@{@"effective": @"done", @"held": @(60), @"agent": @"cursor"}];
+    [mixed addObject:@{@"effective": @"running", @"held": @(60), @"agent": @"cursor"}];
+    expect(@"and it is that agent's worst", BarTitle(mixed, YES),
+           @"🔴🔴🔴🔴🔴🔴🔴🟡+2");
+
+    // The panel divides its rows the same way. Ten Claude sessions and one
+    // Cursor conversation, ten rows: spending the budget in order gives Claude
+    // all ten and drops the Cursor block off the panel entirely.
+    NSArray *ten = [@[] arrayByAddingObjectsFromArray:
+                    [NSArray arrayWithObjects:@1,@1,@1,@1,@1,@1,@1,@1,@1,@1, nil]];
+    NSArray *one = @[@1];
+    NSArray *split = RowQuota(@[ten, one], 10);
+    expect(@"the crowded block gives a row",   [split[0] stringValue], @"9");
+    expect(@"so the other block keeps one",    [split[1] stringValue], @"1");
+    // Nothing is taken from anyone while the panel still fits.
+    NSArray *roomy = RowQuota(@[one, one], 10);
+    expect(@"a panel with room takes nothing", [roomy[0] stringValue], @"1");
+    // A block gets no more rows than it has lights, and the leftovers go back.
+    NSArray *lopsided = RowQuota(@[ten, one], 6);
+    expect(@"a short panel still shares",      [lopsided[0] stringValue], @"5");
+    expect(@"and the small block survives",    [lopsided[1] stringValue], @"1");
+    // More blocks than rows: the ones that get nothing get no header either.
+    NSArray *starved = RowQuota(@[one, one, one], 2);
+    expect(@"a block can still get nothing",   [starved[2] stringValue], @"0");
+
     // A finish holds its colour: only a Notification means "blocked on you".
     expect(@"finish stays a finish",    Effective(@"done", 2), @"done");
     expect(@"finish never goes red",    Effective(@"done", 9999), @"done");
@@ -72,6 +112,17 @@ int main(void) { @autoreleasepool {
     expect(@"an empty name falls back",
            DisplayName(@{@"project": @"trafficlight", @"name": @""}), @"trafficlight");
     expect(@"no name and no directory",  DisplayName(@{}), @"?");
+    // A window with a title of its own is called by it — four sessions in one
+    // repo are four rows called "dpsk" otherwise — and your own name still wins.
+    expect(@"a titled window shows its title",
+           DisplayName(@{@"project": @"dpsk", @"title": @"DeepSeek\u8bc4\u4f30"}), @"DeepSeek\u8bc4\u4f30");
+    expect(@"your name beats the title",
+           DisplayName(@{@"project": @"dpsk", @"title": @"t", @"name": @"mine"}), @"mine");
+    expect(@"an empty title is no title",
+           DisplayName(@{@"project": @"dpsk", @"title": @""}), @"dpsk");
+    // Clearing a name goes back to the title, not past it to the directory.
+    expect(@"the title is what a rename falls back to",
+           DefaultName(@{@"project": @"dpsk", @"title": @"t", @"name": @"mine"}), @"t");
 
     printf("\n%s\n", failures ? [[NSString stringWithFormat:@"%d FAILED", failures] UTF8String]
                               : "all passed");
