@@ -768,14 +768,15 @@ SETTER(Status, status)
             row.frame = NSMakeRect(kPad, y, _width - 2 * kPad, kRowH);
             y += kRowH;
             row.state  = state;
-            row.title   = DisplayName(s);
+            row.title   = s[@"slot"] ? [NSString stringWithFormat:@"%@ · %@", s[@"slot"], DisplayName(s)]
+                                     : DisplayName(s);
             row.project = DefaultName(s);
             row.name    = s[@"name"];
             // The small print after the title. A row called by its window's
             // title still wants its directory somewhere, so that goes here;
             // the agent's name joins it unless a header already said it.
             NSString *dir = s[@"project"] ?: @"";
-            if ([dir isEqualToString:row.title]) dir = @"";
+            if ([dir isEqualToString:DisplayName(s)]) dir = @"";
             NSString *agent = headed ? @"" : (s[@"agent"] ?: @"");
             row.agent  = (agent.length && dir.length)
                        ? [NSString stringWithFormat:@"%@ · %@", agent, dir]

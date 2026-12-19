@@ -3,8 +3,13 @@
 
 #import <AppKit/AppKit.h>
 #import "../src/hud.h"
+#import "../src/ring.h"
+#import "../src/pad.h"
 
 extern NSString *BarTitle(NSArray<NSDictionary *> *sessions, BOOL flashOn);
+extern NSString *NextPick(NSArray<NSDictionary *> *sessions, NSString *picked, NSInteger step);
+extern NSString *PickLabel(NSArray<NSDictionary *> *sessions, NSString *picked);
+extern NSString *RingState(NSArray<NSDictionary *> *sessions, BOOL flashOn);
 extern NSString *Effective(NSString *raw, NSTimeInterval age);
 extern NSInteger Rank(NSString *state);
 extern NSString *DisplayName(NSDictionary *session);
@@ -123,6 +128,110 @@ int main(void) { @autoreleasepool {
     // Clearing a name goes back to the title, not past it to the directory.
     expect(@"the title is what a rename falls back to",
            DefaultName(@{@"project": @"dpsk", @"title": @"t", @"name": @"mine"}), @"t");
+
+    // The keyboard ring is one light for everything, so the loudest one wins.
+    expect(@"the ring shows the most urgent",
+           RingState(fixture(@[@"running", @"done", @"waiting"]), YES), @"waiting");
+    expect(@"the ring blinks a fresh finish",
+           RingState(fixture(@[@"done", @"running"]), NO), RingDark);
+    expect(@"then holds it", RingState(aged(@[@"done"], 60), NO), @"done");
+    expect(@"nothing busy gives the ring back",
+           RingState(fixture(@[@"idle", @"stale"]), YES) ?: @"nil", @"nil");
+    expect(@"so does nothing at all", RingState(@[], YES) ?: @"nil", @"nil");
+    const uint8_t *lit = RingReports(@"waiting").lastObject.bytes;
+    expect(@"the ring is lit, but gently",
+           [NSString stringWithFormat:@"%d:%d", lit[2], lit[3]], @"1:45");
+    // Bytes 2.. of a report are the field and its value. The hue has to go back
+    // before the effect does, because a rainbow effect ignores it.
+    NSMutableArray *sent = [NSMutableArray array];
+    for (NSData *r in RingRestoreReports(@[@10, @9, @3, @100, @255])) {
+        const uint8_t *b = r.bytes;
+        [sent addObject:[NSString stringWithFormat:@"%d:%d", b[2], b[3]]];
+    }
+    expect(@"the old colour returns first", [sent componentsJoinedByString:@" "],
+           @"2:1 4:100 2:9 3:3 1:10");
+
+    // The knob steps through the busy lights and round again.
+    NSArray *three = @[@{@"id": @"a", @"effective": @"waiting", @"project": @"one"},
+                       @{@"id": @"b", @"effective": @"running", @"project": @"two"},
+                       @{@"id": @"c", @"effective": @"running",
+                         @"project": @"a-name-much-too-long-for-a-menu-bar"},
+                       @{@"id": @"d", @"effective": @"idle", @"project": @"four"}];
+    expect(@"a turn leaves the urgent one", NextPick(three, nil, 1), @"b");
+    expect(@"the other way wraps past idle", NextPick(three, nil, -1), @"c");
+    expect(@"forward wraps to the start",   NextPick(three, @"c", 1), @"a");
+    expect(@"a vanished pick starts over",  NextPick(three, @"gone", 1), @"b");
+    expect(@"nothing busy, nothing to pick",
+           NextPick(@[three[3]], nil, 1) ?: @"nil", @"nil");
+    expect(@"the menu bar names the pick",  PickLabel(three, @"b"), @"  two 2/3");
+    expect(@"a long name is cut short",     PickLabel(three, @"c"), @"  a-name-much-too-lon… 3/3");
+    expect(@"no pick, no name",             PickLabel(three, nil), @"");
+    expect(@"a vanished pick, no name",     PickLabel(three, @"gone"), @"");
+
+    // Only volume changes hands; whatever else the knob does is not ours.
+    NSString *(^knob)(NSArray *, BOOL) = ^(NSArray *keys, BOOL ours) {
+        NSMutableArray *a = [NSMutableArray array];
+        for (NSData *r in KnobReports(keys, ours)) {
+            const uint8_t *b = r.bytes;
+            [a addObject:[NSString stringWithFormat:@"%d.%d=%02x", b[1], b[3], b[5]]];
+        }
+        return [a componentsJoinedByString:@" "];
+    };
+    expect(@"volume becomes ours", knob(@[@0xAA, @0xA9, @0x4E, @0x4B], YES), @"0.0=6d 0.1=6e");
+    expect(@"and goes back", knob(@[@0x6D, @0x6E, @0x4E, @0x4B], NO), @"0.0=aa 0.1=a9");
+    expect(@"twice is a no-op", knob(@[@0x6D, @0x6E], YES), @"");
+
+    // A key keeps meaning the same session, whatever the urgency order does.
+    NSString *(^slots)(NSDictionary *, NSArray *) = ^(NSDictionary *old, NSArray *ids) {
+        NSMutableArray *in = [NSMutableArray array], *a = [NSMutableArray array];
+        for (NSString *i in ids) [in addObject:@{@"id": i}];
+        NSDictionary *got = AssignSlots(old, in);
+        for (NSString *i in ids) [a addObject:[NSString stringWithFormat:@"%@%@", i, got[i] ?: @"-"]];
+        return [a componentsJoinedByString:@" "];
+    };
+    expect(@"numbers start at one",      slots(@{}, @[@"a", @"b"]), @"a1 b2");
+    expect(@"reordering moves nothing",  slots(@{@"a": @1, @"b": @2}, @[@"b", @"a"]), @"b2 a1");
+    expect(@"a newcomer fills the gap",  slots(@{@"a": @1, @"b": @2, @"c": @3}, @[@"n", @"c", @"a"]),
+           @"n2 c3 a1");
+    expect(@"the tenth gets no key",
+           slots(@{}, @[@"a", @"b", @"c", @"d", @"e", @"f", @"g", @"h", @"i", @"j"]),
+           @"a1 b2 c3 d4 e5 f6 g7 h8 i9 j-");
+    expect(@"a bad record is ignored",   slots(@{@"a": @12, @"b": @"x"}, @[@"a", @"b"]), @"a1 b2");
+    expect(@"the dots carry their keys",
+           BarTitle(@[@{@"effective": @"waiting", @"slot": @3}, @{@"effective": @"running", @"slot": @1}], YES),
+           @"🔴3 🟢1 ");
+
+    NSString *(^link)(NSDictionary *, NSString *) = ^(NSDictionary *s, NSString *desktop) {
+        return SessionLink(s, desktop).absoluteString ?: @"nil";
+    };
+    NSString *uuid = @"4b8f7bce-fe5f-415e-9d0b-6b4d0b629dfc";
+    expect(@"a claude session has a link", link(@{@"agent": @"claude", @"session": uuid}, @"local_x1"),
+           @"claude://code/continue?session=local_x1");
+    expect(@"one in a terminal has none",  link(@{@"agent": @"claude", @"session": uuid}, nil), @"nil");
+    expect(@"a codex thread has a link",   link(@{@"agent": @"codex", @"session": uuid}, nil),
+           [@"codex://threads/" stringByAppendingString:uuid]);
+    expect(@"but only a real thread id",   link(@{@"agent": @"codex", @"session": @"../x"}, nil), @"nil");
+    expect(@"cursor has none",             link(@{@"agent": @"cursor", @"session": uuid}, nil), @"nil");
+
+    // Your own brightness is never written back to the keys, only colour and effect.
+    NSString *(^fields)(NSArray *) = ^(NSArray *reports) {
+        NSMutableArray *a = [NSMutableArray array];
+        for (NSData *r in reports) {
+            const uint8_t *b = r.bytes;
+            [a addObject:[NSString stringWithFormat:@"%d.%d:%d", b[1], b[2], b[3]]];
+        }
+        return [a componentsJoinedByString:@" "];
+    };
+    expect(@"the keys turn blue",       fields(BacklightReports(@[@57, @24, @128, @40, @255])), @"3.2:1 3.4:170");
+    expect(@"and turn back",            fields(BacklightRestoreReports(@[@57, @24, @128, @40, @255])),
+           @"3.2:1 3.4:40 3.2:24 3.3:128");
+    expect(@"dark keys are lit for it", fields(BacklightReports(@[@0, @24, @128, @40, @255])),
+           @"3.2:1 3.4:170 3.1:45");
+    // The keyboard reads back a touch less than it was given.
+    expect(@"rounding does not add up",
+           [SettleSaved(@[@55, @9, @0, @1, @2], @[@57, @9, @0, @1, @2])[0] stringValue], @"57");
+    expect(@"a real change is believed",
+           [SettleSaved(@[@20, @9, @0, @1, @2], @[@57, @9, @0, @1, @2])[0] stringValue], @"20");
 
     printf("\n%s\n", failures ? [[NSString stringWithFormat:@"%d FAILED", failures] UTF8String]
                               : "all passed");

@@ -132,6 +132,55 @@ taking focus. Toggle it from the menu bar under **Desktop panel**.
   **Dismiss one light** and **Rename one light**.
 - **Auto-hide when idle** hides the panel whenever nothing is busy.
 
+## The keyboard ring
+
+If an Angry Miao ATM 98 is plugged in over USB, the light ring around its knob
+can be one more light. Turn it on from the menu bar under **Keyboard light
+ring**; the item is only there while the keyboard is.
+
+The ring shows one colour for everything, so it shows the most urgent one: red
+over purple over yellow over green, with the same six-second blink on a fresh
+finish. When nothing is busy it goes back to whatever lighting you had, and so
+it does when you turn this off or quit. No lighting is saved to the keyboard, so
+replugging it gets yours back.
+
+**Knob switches lights**, the item below it, turns the knob from volume into a
+selector. Each click moves to the next busy light: the ring dips and takes its
+colour, and the menu bar shows its name and place, like `two 2/3`. Leave the knob
+alone for five seconds and the ring goes back to the most urgent. Fn and the knob
+keep doing what they did.
+
+That one *is* stored in the keyboard, because VIA has no other way to reassign a
+key. Volume is put back when you turn this off or quit, so do that before
+moving the keyboard to another computer; if you unplug it while this is on, the
+knob does nothing elsewhere until it has been back here. Underneath, the knob
+sends F18 and F19, and TrafficLight takes those two keys while this is on.
+
+## The number pad
+
+Any keyboard's number pad can open sessions instead of typing digits. Turn it on
+from the menu bar under **Number pad opens sessions**; after that the **Num** key
+(*Clear* on an Apple keyboard) switches between the two, and the menu bar shows a
+`⌨` while the pad is not a number pad.
+
+| key | opens |
+|---|---|
+| `1`–`9` | the session with that number |
+| `0` | the most urgent one |
+| `Enter` | the one the ring is showing: what you turned the knob to, else the most urgent |
+| `/` `*` `-` | Claude, ChatGPT, Cursor |
+| `+` | a new Claude Code session |
+
+A session keeps its number for as long as it has a light, however the lights are
+sorted; the numbers are on the dots, the menu and the panel while the mode is on.
+A session in the Claude or ChatGPT app opens at that conversation. Cursor has no
+link to one, so its app comes forward, and a Claude session running in a terminal
+can only beep.
+
+On an ATM 98 the lights under the keys turn blue for as long as the mode is on,
+at the brightness you set. Nothing is written to the keyboard for any of this and
+no permission is needed: quit TrafficLight and the pad types digits.
+
 ## Naming a light
 
 A row is called what its window is called. The Claude desktop app titles a
@@ -248,7 +297,9 @@ Two pieces, deliberately not talking to each other directly:
   UI, and killing either side leaves the other working. The one thing it
   initiates is `tl cursor`, every three seconds, because Cursor has no hook that
   could call it (see below); even there it spawns the reporter rather than
-  writing the record itself.
+  writing the record itself. [`src/ring.m`](src/ring.m) is the keyboard ring,
+  spoken to over USB in VIA's raw HID protocol, with no driver;
+  [`src/pad.m`](src/pad.m) is the number pad and what its keys open.
 
 State is derived from which hook fired:
 
@@ -423,7 +474,7 @@ make install   # same as ./install.sh
 
 [`test/title_test.m`](test/title_test.m) covers the bar-title logic (ordering,
 blink window, `+N` collapse, the idle-gets-no-dot rule), the name-or-directory
-fallback, and the decay rules — the app object is compiled with its `main()`
+fallback, the decay rules, and what the keyboard ring shows — the app object is compiled with its `main()`
 renamed away so the test can link the real functions.
 [`test/turn_test.sh`](test/turn_test.sh) replays hook sequences against a scratch
 `TL_DIR` and checks the state machine, including that background work cannot

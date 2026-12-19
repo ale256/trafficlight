@@ -58,10 +58,11 @@ clang -fobjc-arc -O2 -framework Foundation -framework CoreImage \
       -framework CoreGraphics -lsqlite3 \
       -o "$REPO/build/tl" "$REPO/src/tl.m" "$REPO/src/serve.m" \
       "$REPO/src/session.m" "$REPO/src/strings.m"
-clang -fobjc-arc -O2 -framework AppKit -framework Foundation \
+clang -fobjc-arc -O2 -framework AppKit -framework Foundation -framework IOKit -framework Carbon \
       -o "$REPO/build/trafficlight" \
-      "$REPO/src/trafficlight.m" "$REPO/src/hud.m" "$REPO/src/session.m" \
-      "$REPO/src/strings.m"
+      "$REPO/src/trafficlight.m" "$REPO/src/hud.m" "$REPO/src/ring.m" \
+      "$REPO/src/pad.m" \
+      "$REPO/src/session.m" "$REPO/src/strings.m"
 
 echo "==> installing CLI -> $BIN"
 mkdir -p "$(dirname "$BIN")"

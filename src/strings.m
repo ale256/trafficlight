@@ -20,6 +20,9 @@ static NSDictionary *ZH(void) {
         @"Rename one light":   @"重命名某一盏灯",
         @"Desktop panel":      @"桌面悬浮窗",
         @"　Auto-hide when idle": @"　空闲时自动隐藏",
+        @"Number pad opens sessions (Num switches)": @"小键盘操作盘（按 Num 切换）",
+        @"Keyboard light ring":    @"键盘灯环",
+        @"　Knob switches lights": @"　旋钮切换任务灯",
         @"Dismiss every light":   @"清掉所有灯",
         @"Quit TrafficLight":     @"退出 TrafficLight",
         // panel
