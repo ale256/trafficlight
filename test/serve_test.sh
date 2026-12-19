@@ -26,7 +26,9 @@ record claude-s3 running  gamma 2000     # silent long enough to have gone stale
 
 "$TL" serve --port "$PORT" --token "$TOKEN" --no-qr >/dev/null 2>&1 &
 server=$!
-trap '{ kill $server && wait $server; } 2>/dev/null; rm -rf "$(dirname "$TL_DIR")"' EXIT
+# Waiting for a server we just killed reports the kill, and under set -e that
+# would become the result of the whole run.
+trap '{ kill $server && wait $server; } 2>/dev/null || true; rm -rf "$(dirname "$TL_DIR")"' EXIT
 
 for _ in $(seq 40); do
   curl -fsS "$BASE/state?t=$TOKEN" >/dev/null 2>&1 && break
