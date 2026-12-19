@@ -156,6 +156,9 @@ moving the keyboard to another computer; if you unplug it while this is on, the
 knob does nothing elsewhere until it has been back here. Underneath, the knob
 sends F18 and F19, and TrafficLight takes those two keys while this is on.
 
+What is known about this keyboard, its id and firmware included, is in
+[`docs/keyboards`](docs/keyboards/README.md), along with how to add another.
+
 ## The number pad
 
 Any keyboard's number pad can open sessions instead of typing digits. Turn it on

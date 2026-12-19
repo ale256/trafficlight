@@ -9,6 +9,8 @@
 // took it, and put volume back when switched off, on quit, or — after a crash —
 // the next time we run.
 
+// What is known about this keyboard, by its id: docs/keyboards/6212-0210.md
+
 #import "ring.h"
 #import <Carbon/Carbon.h>
 #import <IOKit/hid/IOHIDLib.h>
