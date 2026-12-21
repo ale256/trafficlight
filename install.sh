@@ -61,7 +61,7 @@ clang -fobjc-arc -O2 -framework Foundation -framework CoreImage \
 clang -fobjc-arc -O2 -framework AppKit -framework Foundation -framework IOKit -framework Carbon \
       -o "$REPO/build/trafficlight" \
       "$REPO/src/trafficlight.m" "$REPO/src/hud.m" "$REPO/src/ring.m" \
-      "$REPO/src/pad.m" \
+      "$REPO/src/pad.m" "$REPO/src/keyboards.m" \
       "$REPO/src/session.m" "$REPO/src/strings.m"
 
 echo "==> installing CLI -> $BIN"

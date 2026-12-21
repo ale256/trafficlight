@@ -5,10 +5,12 @@
 #import "../src/hud.h"
 #import "../src/ring.h"
 #import "../src/pad.h"
+#import "../src/keyboards.h"
 
 extern NSString *BarTitle(NSArray<NSDictionary *> *sessions, BOOL flashOn);
 extern NSString *NextPick(NSArray<NSDictionary *> *sessions, NSString *picked, NSInteger step);
 extern NSString *PickLabel(NSArray<NSDictionary *> *sessions, NSString *picked);
+extern NSString *CarouselState(NSArray<NSDictionary *> *sessions, NSUInteger slot);
 extern NSString *RingState(NSArray<NSDictionary *> *sessions, BOOL flashOn);
 extern NSString *Effective(NSString *raw, NSTimeInterval age);
 extern NSInteger Rank(NSString *state);
@@ -138,13 +140,14 @@ int main(void) { @autoreleasepool {
     expect(@"nothing busy gives the ring back",
            RingState(fixture(@[@"idle", @"stale"]), YES) ?: @"nil", @"nil");
     expect(@"so does nothing at all", RingState(@[], YES) ?: @"nil", @"nil");
-    const uint8_t *lit = RingReports(@"waiting").lastObject.bytes;
+    const Keyboard *atm = KeyboardFor(0x6212, 0x0210);
+    const uint8_t *lit = RingReports(atm->ringChannel, @"waiting").lastObject.bytes;
     expect(@"the ring is lit, but gently",
            [NSString stringWithFormat:@"%d:%d", lit[2], lit[3]], @"1:45");
     // Bytes 2.. of a report are the field and its value. The hue has to go back
     // before the effect does, because a rainbow effect ignores it.
     NSMutableArray *sent = [NSMutableArray array];
-    for (NSData *r in RingRestoreReports(@[@10, @9, @3, @100, @255])) {
+    for (NSData *r in RingRestoreReports(atm->ringChannel, @[@10, @9, @3, @100, @255])) {
         const uint8_t *b = r.bytes;
         [sent addObject:[NSString stringWithFormat:@"%d:%d", b[2], b[3]]];
     }
@@ -222,16 +225,53 @@ int main(void) { @autoreleasepool {
         }
         return [a componentsJoinedByString:@" "];
     };
-    expect(@"the keys turn blue",       fields(BacklightReports(@[@57, @24, @128, @40, @255])), @"3.2:1 3.4:170");
-    expect(@"and turn back",            fields(BacklightRestoreReports(@[@57, @24, @128, @40, @255])),
+    expect(@"the keys turn cyan",       fields(BacklightReports(atm->keysChannel, @[@57, @24, @128, @40, @255])), @"3.2:0 3.2:1 3.4:128");
+    expect(@"and turn back",            fields(BacklightRestoreReports(atm->keysChannel, @[@57, @24, @128, @40, @255])),
            @"3.2:1 3.4:40 3.2:24 3.3:128");
-    expect(@"dark keys are lit for it", fields(BacklightReports(@[@0, @24, @128, @40, @255])),
-           @"3.2:1 3.4:170 3.1:45");
+    expect(@"dark keys are lit for it", fields(BacklightReports(atm->keysChannel, @[@0, @24, @128, @40, @255])),
+           @"3.2:0 3.2:1 3.4:128 3.1:45");
     // The keyboard reads back a touch less than it was given.
     expect(@"rounding does not add up",
            [SettleSaved(@[@55, @9, @0, @1, @2], @[@57, @9, @0, @1, @2])[0] stringValue], @"57");
     expect(@"a real change is believed",
            [SettleSaved(@[@20, @9, @0, @1, @2], @[@57, @9, @0, @1, @2])[0] stringValue], @"20");
+
+    // The carousel: nine digits, four frames each, 13 packets a frame.
+    // Keyboards are found by their USB id, and nothing else.
+    expect(@"the ATM 98 is known by its id", atm ? @(atm->name) : @"nil", @"Angry Miao ATM 98");
+    expect(@"its id names its settings",     KeyboardID(atm), @"6212-0210");
+    expect(@"another id is not it",          KeyboardFor(0x6212, 0x0211) ? @"found" : @"nil", @"nil");
+    expect(@"every light is counted",        [@(KeyboardLights(atm)) stringValue], @"98");
+    NSMutableArray *digits = [NSMutableArray array];
+    for (NSUInteger d = 1; d <= 9; d++) [digits addObject:[@(KeyboardLight(atm, d)) stringValue]];
+    expect(@"the digits' lights", [digits componentsJoinedByString:@" "], @"72 71 70 66 67 68 36 35 34");
+    NSArray<NSData *> *anim = CarouselAnimation(atm);
+    expect(@"the animation is 36 frames", [@(anim.count) stringValue], @"468");
+    BOOL sums = YES;
+    for (NSData *p in anim) {
+        const uint8_t *b = p.bytes; unsigned s = 0;
+        for (int i = 0; i < 31; i++) s += b[i];
+        sums = sums && b[0] == 0xF0 && b[1] == 0x01 && b[31] == (s & 0xFF);
+    }
+    expect(@"every packet is well formed", sums ? @"yes" : @"no", @"yes");
+    NSString *(^light)(NSUInteger, NSUInteger, NSUInteger) = ^(NSUInteger frame, NSUInteger packet, NSUInteger at) {
+        const uint8_t *b = anim[frame * 13 + packet].bytes;
+        return [NSString stringWithFormat:@"%02x%02x%02x", b[7 + 3 * at], b[8 + 3 * at], b[9 + 3 * at]];
+    };
+    // 1 is light 72 (fifth row, right to left), 2 is light 71.
+    expect(@"1 is white in its frames",   light(0, 9, 0), @"ffffff");
+    expect(@"and dark in its fourth",     light(3, 9, 0), @"000000");
+    expect(@"then cyan while 2 has a turn", light(4, 9, 0), @"00ffff");
+    expect(@"2 is white in its turn",     light(4, 8, 7), @"ffffff");
+    const uint8_t *last = anim.lastObject.bytes;
+    expect(@"the last packet ends it",    [NSString stringWithFormat:@"%d %d %d", last[2], last[3], last[6]], @"35 255 6");
+
+    NSArray *numbered = @[@{@"effective": @"waiting", @"slot": @1}, @{@"effective": @"running", @"slot": @3},
+                          @{@"effective": @"idle", @"slot": @2}];
+    expect(@"the ring shows 1's state",   CarouselState(numbered, 1), @"waiting");
+    expect(@"and 3's",                    CarouselState(numbered, 3), @"running");
+    expect(@"an idle one is dark",        CarouselState(numbered, 2), RingDark);
+    expect(@"an empty number is dark",    CarouselState(numbered, 9), RingDark);
 
     printf("\n%s\n", failures ? [[NSString stringWithFormat:@"%d FAILED", failures] UTF8String]
                               : "all passed");

@@ -134,9 +134,12 @@ taking focus. Toggle it from the menu bar under **Desktop panel**.
 
 ## The keyboard ring
 
-If an Angry Miao ATM 98 is plugged in over USB, the light ring around its knob
-can be one more light. Turn it on from the menu bar under **Keyboard light
-ring**; the item is only there while the keyboard is.
+Some keyboards can be one more light. TrafficLight knows them by their USB id, so
+there is nothing to choose: plug one in and the menu bar names it, as in
+*Keyboard: Angry Miao ATM 98*, and offers what that keyboard has. Today that is
+the ATM 98; [`docs/keyboards`](docs/keyboards/README.md) says how to add another.
+
+Turn the light ring around the knob on under **Keyboard light ring**.
 
 The ring shows one colour for everything, so it shows the most urgent one: red
 over purple over yellow over green, with the same six-second blink on a fresh
@@ -156,8 +159,15 @@ moving the keyboard to another computer; if you unplug it while this is on, the
 knob does nothing elsewhere until it has been back here. Underneath, the knob
 sends F18 and F19, and TrafficLight takes those two keys while this is on.
 
-What is known about this keyboard, its id and firmware included, is in
-[`docs/keyboards`](docs/keyboards/README.md), along with how to add another.
+**Number keys take turns with the ring** goes with the number pad below. While
+the pad opens sessions, its digits blink white one after another on cyan keys,
+about 0.8 s each, and the ring shows each number's session as its key blinks:
+red, purple, yellow or green, dark for a number with nothing busy on it. Turn the
+knob or press a digit and the ring stays on that one for five seconds. The
+blinking is an animation stored in the keyboard, written once the first time
+this is used: it replaces any custom animation you had stored there, and is never
+written again after that. The ring keeps time with it from here and starts it
+over every round.
 
 ## The number pad
 
@@ -180,7 +190,7 @@ A session in the Claude or ChatGPT app opens at that conversation. Cursor has no
 link to one, so its app comes forward, and a Claude session running in a terminal
 can only beep.
 
-On an ATM 98 the lights under the keys turn blue for as long as the mode is on,
+On an ATM 98 the lights under the keys turn cyan for as long as the mode is on,
 at the brightness you set. Nothing is written to the keyboard for any of this and
 no permission is needed: quit TrafficLight and the pad types digits.
 
