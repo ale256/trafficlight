@@ -187,8 +187,8 @@ link to one, so its app comes forward, and a Claude session running in a termina
 can only beep.
 
 On an ATM 98 the lights under the keys breathe in cyan for as long as the mode is
-on, about fifteen breaths a minute like someone at rest,
-at the brightness you set. Nothing is written to the keyboard for any of this and
+on, about fifteen breaths a minute like someone at rest, at full brightness;
+your own brightness comes back with the rest of your lighting. Nothing is written to the keyboard for any of this and
 no permission is needed: quit TrafficLight and the pad types digits.
 
 ## Naming a light

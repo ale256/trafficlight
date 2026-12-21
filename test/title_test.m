@@ -228,11 +228,11 @@ int main(void) { @autoreleasepool {
         }
         return [a componentsJoinedByString:@" "];
     };
-    expect(@"the keys breathe in cyan",       fields(BacklightReports(atm->keysChannel, @[@57, @24, @128, @40, @255])), @"3.2:0 3.2:1 3.4:128 3.2:5 3.3:64");
+    expect(@"the keys breathe in cyan",       fields(BacklightReports(atm->keysChannel, @[@57, @24, @128, @40, @255])), @"3.2:0 3.2:1 3.4:128 3.2:5 3.3:28 3.1:255");
     expect(@"and turn back",            fields(BacklightRestoreReports(atm->keysChannel, @[@57, @24, @128, @40, @255])),
-           @"3.2:1 3.4:40 3.2:24 3.3:128");
-    expect(@"dark keys are lit for it", fields(BacklightReports(atm->keysChannel, @[@0, @24, @128, @40, @255])),
-           @"3.2:0 3.2:1 3.4:128 3.2:5 3.3:64 3.1:45");
+           @"3.2:1 3.4:40 3.2:24 3.3:128 3.1:57");
+    expect(@"even dark keys breathe bright", fields(BacklightReports(atm->keysChannel, @[@0, @24, @128, @40, @255])),
+           @"3.2:0 3.2:1 3.4:128 3.2:5 3.3:28 3.1:255");
     // The keyboard reads back a touch less than it was given.
     expect(@"rounding does not add up",
            [SettleSaved(@[@55, @9, @0, @1, @2], @[@57, @9, @0, @1, @2])[0] stringValue], @"57");

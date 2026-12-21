@@ -31,7 +31,7 @@ extern NSString *const RingIdle;   // white: on, with nothing to say
 /// was there: {brightness, effect, speed, hue, saturation}. Exposed for the test.
 extern NSArray<NSData *> *RingReports(uint8_t channel, NSString *state);
 extern NSArray<NSData *> *RingRestoreReports(uint8_t channel, NSArray<NSNumber *> *saved);
-/// The same for the lights under the keys, whose brightness stays yours.
+/// The same for the lights under the keys, which breathe at full brightness.
 extern NSArray<NSData *> *BacklightReports(uint8_t channel, NSArray<NSNumber *> *saved);
 extern NSArray<NSData *> *BacklightRestoreReports(uint8_t channel, NSArray<NSNumber *> *saved);
 /// What to put back later, given what the keyboard says now and what we last put

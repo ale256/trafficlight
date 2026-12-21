@@ -51,9 +51,11 @@ static uint8_t Saturation(NSString *state) { return [state isEqualToString:RingI
 enum { kPadHue = 128, kOldPadHue = 170 };   // the blue an earlier version used
 enum { kOldCarouselEffect = 45 };             // what an earlier version left the ATM 98's keys on
 // The number pad's keys breathe, at the pace of someone at rest: about fifteen
-// breaths a minute. QMK's breathing peaks twice per turn of its sine, which at a
-// speed s takes 524288 / s ms, so one breath is 262144 / s: 64 gives 4.1 s.
-enum { kBreathing = 5, kBreathSpeed = 64 };
+// breaths a minute. QMK's breathing peaks twice per turn of its sine, and the
+// sine's clock runs at speed / 4 + 1 per 256 ms, so one breath takes
+// 32768 / (speed / 4 + 1) ms: 28 gives 4.1 s. (64 was a guess from an older
+// QMK, and breathed twice as fast.)
+enum { kBreathing = 5, kBreathSpeed = 28 };
 
 // A question, tagged. The keyboard answers everyone who has it open at once, so a
 // configurator's questions come back to us too, and an answer from just before we
@@ -110,16 +112,14 @@ NSArray<NSData *> *RingRestoreReports(uint8_t channel, NSArray<NSNumber *> *s) {
     return [Unsolid(channel, s) arrayByAddingObject:Brightness(channel, s[0].unsignedCharValue)];
 }
 
-// You chose how bright the keys are, so that stays — unless they are off, when
-// there would be nothing to see.
+// Breathing spends half its time near dark, so the keys breathe at full
+// brightness; yours comes back with the rest of your lighting.
 NSArray<NSData *> *BacklightReports(uint8_t channel, NSArray<NSNumber *> *s) {
-    NSArray *solid = KeysSolid(channel);
-    return s[0].intValue ? solid : [solid arrayByAddingObject:Brightness(channel, kLevel)];
+    return [KeysSolid(channel) arrayByAddingObject:Brightness(channel, 255)];
 }
 
 NSArray<NSData *> *BacklightRestoreReports(uint8_t channel, NSArray<NSNumber *> *s) {
-    NSArray *back = Unsolid(channel, s);
-    return s[0].intValue ? back : [back arrayByAddingObject:Brightness(channel, 0)];
+    return [Unsolid(channel, s) arrayByAddingObject:Brightness(channel, s[0].unsignedCharValue)];
 }
 
 NSArray<NSNumber *> *SettleSaved(NSArray<NSNumber *> *now, NSArray<NSNumber *> *gave) {
