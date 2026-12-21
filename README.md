@@ -452,12 +452,11 @@ one record would only fight over the clock.
 
 ## Codex
 
-Codex has no per-turn hooks, only a `notify` program, so its light shows 🟡 when
-a turn ends but never 🟢 while it works. The payload names the thread, so there
-is one light per thread, called what the Codex app calls it — one lookup in the
-app's own `~/.codex/state_*.sqlite`. If something else already owns the `notify`
-line and passes events on to `tl` (the Codex app's Computer Use client chains
-the previous `notify` behind its own), the installer leaves that line alone.
+Every three seconds TrafficLight reads thread names and latest turn states from
+`~/.codex/state_*.sqlite` and `thread_history_1.sqlite` in read-only mode.
+Running turns show green, completed turns yellow and failures purple. The ring
+and number pad use the same thread IDs as the menu. If the local history schema
+is unavailable, `notify` can still report completed turns.
 
 ## Wiring up another agent
 

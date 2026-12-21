@@ -591,6 +591,86 @@ static NSString *CodexThreadName(NSString *thread) {
     return out;
 }
 
+// Desktop Codex can keep notify in a long-lived process. Read the latest
+// projected turn instead of depending on a completion callback.
+static int CodexScan(NSString *dir) {
+    NSString *path = CodexDB();
+    if (!path) return 0;
+    NSString *root = path.stringByDeletingLastPathComponent;
+    NSString *history = [root stringByAppendingPathComponent:@"thread_history_1.sqlite"];
+    sqlite3 *db = OpenReadOnly(path), *turns = OpenReadOnly(history);
+    sqlite3_stmt *threads = NULL, *last = NULL;
+    if (!db || !turns) goto cleanup;
+    if (sqlite3_prepare_v2(db,
+        "SELECT id,rollout_path,cwd,updated_at FROM threads WHERE archived=0 "
+        "AND updated_at >= unixepoch()-43200 AND source NOT LIKE '%subagent%'",
+        -1, &threads, NULL) != SQLITE_OK ||
+        sqlite3_prepare_v2(turns,
+        "SELECT turn_id,status,started_at,completed_at FROM thread_turns "
+        "WHERE thread_id=? ORDER BY rollout_ordinal DESC LIMIT 1",
+        -1, &last, NULL) != SQLITE_OK) goto cleanup;
+    {
+        NSTimeInterval now = NSDate.date.timeIntervalSince1970;
+        NSString *cache = [dir.stringByDeletingLastPathComponent stringByAppendingPathComponent:@"codex-seen.plist"];
+        NSDictionary *seen = [NSDictionary dictionaryWithContentsOfFile:cache] ?: @{};
+        NSMutableDictionary *next = [seen mutableCopy];
+        int rc;
+        while ((rc = sqlite3_step(threads)) == SQLITE_ROW) {
+            NSString *sid = @((const char *)sqlite3_column_text(threads, 0));
+            NSString *rollout = @((const char *)sqlite3_column_text(threads, 1));
+            NSString *cwd = @((const char *)sqlite3_column_text(threads, 2));
+            double touched = sqlite3_column_double(threads, 3);
+            // A resumed chat can use <public id>_<execution id>.jsonl.
+            // Only the execution id indexes history. Deep links need the public id.
+            NSString *stem = rollout.lastPathComponent.stringByDeletingPathExtension;
+            NSString *key = stem.length >= 36 ? [stem substringFromIndex:stem.length-36] : sid;
+            if (![[NSUUID alloc] initWithUUIDString:key]) key = sid;
+            sqlite3_reset(last);
+            sqlite3_bind_text(last, 1, key.UTF8String, -1, SQLITE_TRANSIENT);
+            if (sqlite3_step(last) != SQLITE_ROW) continue;
+            NSString *turn = @((const char *)sqlite3_column_text(last, 0));
+            NSString *status = @((const char *)sqlite3_column_text(last, 1));
+            BOOL active = [status isEqual:@"inProgress"];
+            double started = sqlite3_column_double(last, 2);
+            double ended = sqlite3_column_double(last, 3);
+            double updated = active ? MAX(started,touched) : ended;
+            NSString *file = [dir stringByAppendingPathComponent:
+                [NSString stringWithFormat:@"codex-%@.json", Slug(sid)]];
+            NSDictionary *prev = DecodeJSON([NSData dataWithContentsOfFile:file]);
+            NSString *stamp = [turn stringByAppendingFormat:@"/%@",status];
+            // Closing a light hides it until the next turn or status transition.
+            if (!prev.count && [seen[sid] isEqual:stamp]) continue;
+            if ([status isEqual:@"interrupted"]) {
+                if ([prev[@"codexTurn"] isEqual:turn])
+                    [NSFileManager.defaultManager removeItemAtPath:file error:NULL];
+                continue;
+            }
+            NSString *state = active ? @"running" : [status isEqual:@"completed"] ? @"done"
+                : [status isEqual:@"failed"] ? @"error" : nil;
+            if (!state || updated <= 0 || (!prev.count && now-updated > kStaleAfter)) continue;
+            if ([prev[@"updated"] doubleValue] > updated && ![prev[@"codexTurn"] isEqual:turn]) continue;
+            next[sid] = stamp;
+            if ([prev[@"codexTurn"] isEqual:turn] && [prev[@"state"] isEqual:state] &&
+                [prev[@"updated"] doubleValue] == updated) continue;
+            if (Rootless(cwd)) cwd = @"";
+            WriteRecord(dir, file, @{
+                @"agent":@"codex", @"session":sid, @"codexTurn":turn, @"state":state,
+                @"event":status, @"turn":active ? @"active" : @"ended",
+                @"cwd":cwd, @"project":cwd.length ? cwd.lastPathComponent : NoProject(),
+                @"title":CodexThreadName(sid) ?: @"", @"detail":@"",
+                @"updated":@(updated), @"since":@(active ? started : ended)
+            });
+        }
+        if (rc == SQLITE_DONE && ![next isEqual:seen]) [next writeToFile:cache atomically:YES];
+    }
+cleanup:
+    sqlite3_finalize(threads);
+    sqlite3_finalize(last);
+    if (db) sqlite3_close(db);
+    if (turns) sqlite3_close(turns);
+    return 0;
+}
+
 int main(int argc, const char *argv[]) { @autoreleasepool {
     NSArray *all = [[NSProcessInfo processInfo].arguments subarrayWithRange:
                     NSMakeRange(1, [NSProcessInfo processInfo].arguments.count - 1)];
@@ -600,6 +680,8 @@ int main(int argc, const char *argv[]) { @autoreleasepool {
     NSString *dir = StateDir();
 
     if ([cmd isEqualToString:@"dir"]) { printf("%s\n", dir.UTF8String); return 0; }
+    if ([cmd isEqualToString:@"codex"]) return CodexScan(dir);
+    if ([cmd isEqualToString:@"poll"]) { CodexScan(dir); return CursorScan(dir); }
     if ([cmd isEqualToString:@"cursor"]) return CursorScan(dir);
     if ([cmd isEqualToString:@"serve"]) return ServeCommand(opt);
 

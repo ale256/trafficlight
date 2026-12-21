@@ -300,6 +300,34 @@ want "named what the Codex app calls it"  "$(get "$TL_DIR/codex-th1.json" title)
   '{"type":"agent-turn-complete","thread-id":"th2","cwd":"/tmp/proj"}'
 want "an unnamed thread uses its first line" "$(get "$TL_DIR/codex-th2.json" title)" "如果我有创业经历，那我找实习的简历里要写吗"
 
+# A resumed desktop thread has a different execution id in the history DB.
+history="$(dirname "$TL_DIR")/thread_history_1.sqlite"
+python3 - "$TL_CODEX_DB" "$history" <<'PYTEST'
+import sqlite3,sys,time
+now=int(time.time())
+key="00000000-0000-4000-8000-000000000001"
+with sqlite3.connect(sys.argv[1]) as db:
+    for col in ["rollout_path TEXT", "updated_at INTEGER", "source TEXT", "archived INTEGER"]:
+        db.execute("ALTER TABLE threads ADD COLUMN "+col)
+    for sid,source,age in [('public','vscode',0),('old','vscode',3600),('child','subagent',0)]:
+        db.execute("INSERT INTO threads VALUES (?, 'prompt', 'Task', '/tmp', ?, ?, ?, 0)",
+                   (sid,'rollout_'+(key if sid=='public' else sid)+'.jsonl',now-age,source))
+with sqlite3.connect(sys.argv[2]) as db:
+    db.execute("CREATE TABLE thread_turns(thread_id,turn_id,status,started_at,completed_at,rollout_ordinal)")
+    for sid,age in [(key,0),('old',3600),('child',0)]:
+        db.execute("INSERT INTO thread_turns VALUES (?, 'turn', 'inProgress', ?, NULL, 1)",(sid,now-age))
+PYTEST
+"$TL" codex
+light="$TL_DIR/codex-public.json"
+want "desktop turn uses public id" "$(get "$light" state)" running
+want "ignore old and internal turns" "$(find "$TL_DIR" -name codex-old.json -o -name codex-child.json)" ""
+rm "$light"
+"$TL" codex
+want "dismissal survives polling" "$(find "$TL_DIR" -name codex-public.json)" ""
+sqlite3 "$history" "UPDATE thread_turns SET status='completed',completed_at=unixepoch() WHERE thread_id LIKE '0000%'"
+"$TL" codex
+want "completion lights it again" "$(get "$light" state)" done
+
 # Interface strings follow the system language, or TL_LANG when it is set. The
 # one string `tl` renders itself is the label for a session with no project.
 echo

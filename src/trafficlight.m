@@ -260,20 +260,15 @@ void PromptRename(NSString *path, NSString *defaultName, NSString *currentName) 
     return self;
 }
 
-// Cursor's lights don't come from hooks — a Remote-SSH window looks for them on
-// the machine its backend runs on, and never finds ours — so something has to
-// ask Cursor's state database how those sessions are doing. This process is
-// already awake twice a second, so it does the asking. It still doesn't write:
-// `tl` does, exactly as it does for a hook, so a database that hangs cannot take
-// the menu bar down with it.
-- (void)pollCursor {
+// Let tl read Codex and Cursor off the UI thread.
+- (void)pollAgents {
     static NSUInteger n = 0;
     if (n++ % 6) return;   // every third second; a traffic light needs no better
     NSString *tl = [NSHomeDirectory() stringByAppendingPathComponent:@".local/bin/tl"];
     if (![NSFileManager.defaultManager isExecutableFileAtPath:tl]) return;
     NSTask *task = [[NSTask alloc] init];
     task.executableURL = [NSURL fileURLWithPath:tl];
-    task.arguments = @[@"cursor"];
+    task.arguments = @[@"poll"];
     task.standardOutput = NSFileHandle.fileHandleWithNullDevice;
     task.standardError = NSFileHandle.fileHandleWithNullDevice;
     [task launchAndReturnError:NULL];
@@ -300,7 +295,7 @@ void PromptRename(NSString *path, NSString *defaultName, NSString *currentName) 
 }
 
 - (void)tick {
-    [self pollCursor];
+    [self pollAgents];
     self.flashOn = !self.flashOn;
     self.sessions = [self numberedSessions];
     [self.ring showPadMode:self.pad.active];

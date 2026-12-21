@@ -377,11 +377,10 @@ Cursor 的 hook 事件照样会到，但会被直接丢掉。两个写入方争�
 
 ## Codex
 
-Codex 没有按轮次触发的 hook，只有一个 `notify` 程序，所以它的灯会在一轮结束时变
-🟡，但干活的时候不会是 🟢。它的 payload 带线程 id，所以一个线程一盏灯，名字就是 Codex
-桌面端给它起的名字 —— 在它自己的 `~/.codex/state_*.sqlite` 里查一次就有。如果
-`notify` 这一行已经被别的东西接管、并且会把事件转给 `tl`（Codex 桌面端的 Computer Use
-客户端会把原来的 `notify` 接在自己后面），安装脚本会原样保留那一行。
+TrafficLight 每 3 秒只读查询一次 `~/.codex/state_*.sqlite` 和同目录下的
+`thread_history_1.sqlite`，读取线程名称和最新一轮的状态。运行中亮绿灯，完成亮黄灯，
+失败亮紫灯。灯环、小键盘和菜单栏共用同一个对话编号。若本地数据库结构不兼容，
+仍可通过 `notify` 接收完成通知。
 
 ## 接入别的 agent
 
