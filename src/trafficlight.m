@@ -19,6 +19,7 @@
 
 static const NSTimeInterval kBlinkFor    = 6;        // a fresh finish blinks this long, then holds
 static const NSTimeInterval kPruneAfter  = 12 * 3600;// delete the file outright
+static const NSTimeInterval kRingFlashFor = 3;       // the ring's flash for a fresh finish
 static const NSTimeInterval kPickFor     = 5;        // how long a light picked with the knob stays picked
 static const NSUInteger     kMaxDots     = 8;        // beyond this, collapse into +N
 
@@ -165,12 +166,30 @@ NSString *PickLabel(NSArray<NSDictionary *> *sessions, NSString *picked) {
             (unsigned long)at + 1, (unsigned long)busy.count];
 }
 
-// What the ring says while the keys take turns: the session on that number, or
-// white when there is none or it is doing nothing.
-NSString *CarouselState(NSArray<NSDictionary *> *sessions, NSUInteger slot) {
-    for (NSDictionary *s in BusySessions(sessions))
-        if ([s[@"slot"] unsignedIntegerValue] == slot) return s[@"effective"];
-    return RingIdle;
+// What the ring shows, four times a second. It takes the busy sessions in turn,
+// a second each, in the order of their dots, dark for the last quarter of each so
+// two greens in a row read as two. A fresh finish interrupts: the ring flashes
+// white for three seconds, then the finish takes its turn in yellow like the rest. A light you turned the knob to
+// holds the ring, and with nothing busy it is white.
+static BOOL FreshFinish(NSDictionary *s) {
+    return [s[@"effective"] isEqualToString:@"done"] && [s[@"held"] doubleValue] < kRingFlashFor;
+}
+
+// Which session that is. Enter opens it, so the key always means what you see.
+NSDictionary *RingSession(NSArray<NSDictionary *> *sessions, NSString *picked, NSUInteger quarter) {
+    for (NSDictionary *s in sessions) if (picked && [s[@"id"] isEqual:picked]) return s;
+    NSArray<NSDictionary *> *busy = BusySessions(sessions);
+    for (NSDictionary *s in busy) if (FreshFinish(s)) return s;
+    return busy.count ? busy[quarter / 4 % busy.count] : nil;
+}
+
+NSString *RingNow(NSArray<NSDictionary *> *sessions, NSString *picked, NSUInteger quarter) {
+    NSDictionary *s = RingSession(sessions, picked, quarter);
+    if (!s) return RingIdle;
+    if (picked && [s[@"id"] isEqual:picked]) return RingState(@[s], quarter / 2 % 2 == 0);
+    if (FreshFinish(s)) return quarter % 2 ? RingDark : RingIdle;
+    if (BusySessions(sessions).count > 1 && quarter % 4 == 3) return RingDark;
+    return s[@"effective"];
 }
 
 // Ask for a new name for one light. Called from both right-click menus.
@@ -208,8 +227,9 @@ void PromptRename(NSString *path, NSString *defaultName, NSString *currentName) 
 @property (nonatomic) BOOL flashOn;
 @property (nonatomic, copy) NSString *picked;   // the light the knob is on, by id
 @property (nonatomic, strong) NSDate *pickedAt;
-@property (nonatomic, strong) NSTimer *beats;   // the carousel's clock, while it plays
-@property (nonatomic) NSUInteger beat;
+@property (nonatomic, strong) NSTimer *quarters;   // the ring's clock
+@property (nonatomic) NSUInteger quarter;
+@property (nonatomic) BOOL dipping;   // the ring is dark for a moment after a turn of the knob
 @end
 
 @implementation Controller
@@ -232,6 +252,9 @@ void PromptRename(NSString *path, NSString *defaultName, NSString *currentName) 
     [NSNotificationCenter.defaultCenter addObserver:self selector:@selector(willQuit)
                                                name:NSApplicationWillTerminateNotification object:nil];
     [self tick];
+    self.quarters = [NSTimer timerWithTimeInterval:0.25 target:self selector:@selector(nextQuarter)
+                                          userInfo:nil repeats:YES];
+    [NSRunLoop.mainRunLoop addTimer:self.quarters forMode:NSRunLoopCommonModes];
     [NSTimer scheduledTimerWithTimeInterval:0.5 target:self
                                    selector:@selector(tick) userInfo:nil repeats:YES];
     return self;
@@ -281,41 +304,19 @@ void PromptRename(NSString *path, NSString *defaultName, NSString *currentName) 
     [self.ring showPadMode:self.pad.active];
     if (-self.pickedAt.timeIntervalSinceNow > kPickFor) self.picked = nil;
     [self.hud updateWithSessions:self.sessions flashOn:self.flashOn];
-    [self keepTime];
     [self showLights];
-}
-
-// The keyboard plays its animation on its own clock; this one only has to agree
-// with it, and every round starts both again together.
-- (void)keepTime {
-    BOOL playing = self.pad.active && self.ring.carouselPlaying;
-    if (playing == (self.beats != nil)) return;
-    [self.beats invalidate];
-    self.beats = nil;
-    if (!playing) return;
-    self.beat = 8;   // so the first one is the top of a round
-    self.beats = [NSTimer timerWithTimeInterval:kCarouselBeat target:self
-                                       selector:@selector(nextBeat) userInfo:nil repeats:YES];
-    self.beats.tolerance = 0;
-    [NSRunLoop.mainRunLoop addTimer:self.beats forMode:NSRunLoopCommonModes];
-    [self nextBeat];
-}
-
-- (void)nextBeat {
-    self.beat = (self.beat + 1) % 9;
-    if (self.beat == 0) [self.ring restartCarousel];
-    if (!self.picked) [self.ring show:CarouselState(self.sessions, self.beat + 1)];
 }
 
 - (void)showLights {
     self.item.button.title = [NSString stringWithFormat:@"%@%@%@", self.pad.active ? @"⌨ " : @"",
                               BarTitle(self.sessions, self.flashOn),
                               PickLabel(self.sessions, self.picked)];
-    NSArray *one = [self.sessions filteredArrayUsingPredicate:
-                    [NSPredicate predicateWithFormat:@"id == %@", self.picked]];
-    // While the keys take turns, the ring keeps their time — unless you picked one.
-    if (self.beats && !one.count) return;
-    [self.ring show:RingState(one.count ? one : self.sessions, self.flashOn)];
+    if (!self.dipping) [self.ring show:RingNow(self.sessions, self.picked, self.quarter)];
+}
+
+- (void)nextQuarter {
+    self.quarter++;
+    if (!self.dipping) [self.ring show:RingNow(self.sessions, self.picked, self.quarter)];
 }
 
 // One click of the knob. The ring dips dark first: going from one green light to
@@ -325,13 +326,14 @@ void PromptRename(NSString *path, NSString *defaultName, NSString *currentName) 
     self.pickedAt = [NSDate date];
     [self showLights];
     if (!self.picked) return;
+    self.dipping = YES;
     [self.ring show:RingDark];
     dispatch_after(dispatch_time(DISPATCH_TIME_NOW, 100 * NSEC_PER_MSEC),
-                   dispatch_get_main_queue(), ^{ [self showLights]; });
+                   dispatch_get_main_queue(), ^{ self.dipping = NO; [self showLights]; });
 }
 
-// Enter opens what the ring is showing: the light you turned to, else the most
-// urgent one, which is also what 0 always means.
+// Enter opens what the ring is showing right now; 0 always opens the most
+// urgent one.
 - (void)padKey:(NSString *)key {
     if ([key isEqualToString:@"/"]) { OpenApp(@"claude"); return; }
     if ([key isEqualToString:@"*"]) { OpenApp(@"codex");  return; }
@@ -343,9 +345,8 @@ void PromptRename(NSString *path, NSString *defaultName, NSString *currentName) 
         for (NSDictionary *s in self.sessions)
             if ([s[@"slot"] integerValue] == key.integerValue) target = s;
     } else {
-        if ([key isEqualToString:@"enter"])
-            for (NSDictionary *s in self.sessions) if ([s[@"id"] isEqual:self.picked]) target = s;
-        target = target ?: BusySessions(self.sessions).firstObject;
+        target = [key isEqualToString:@"enter"] ? RingSession(self.sessions, self.picked, self.quarter)
+                                                : BusySessions(self.sessions).firstObject;
     }
     if (!target) { NSBeep(); return; }
     self.picked = target[@"id"];
@@ -452,14 +453,6 @@ void PromptRename(NSString *path, NSString *defaultName, NSString *currentName) 
         knob.enabled = self.ring.enabled;
         [menu addItem:knob];
         }
-        if (self.ring.hasCarousel) {
-        NSMenuItem *carousel = [[NSMenuItem alloc] initWithTitle:TLStr(@"　Number keys take turns with the ring")
-                                                          action:@selector(toggleCarousel) keyEquivalent:@""];
-        carousel.target = self;
-        carousel.state = self.ring.carouselEnabled ? NSControlStateValueOn : NSControlStateValueOff;
-        carousel.enabled = self.ring.enabled && self.pad.enabled;
-        [menu addItem:carousel];
-        }
     }
 
     [menu addItem:NSMenuItem.separatorItem];
@@ -494,11 +487,6 @@ void PromptRename(NSString *path, NSString *defaultName, NSString *currentName) 
 }
 
 - (void)togglePad { self.pad.enabled = !self.pad.enabled; }   // onModeChange redraws
-
-- (void)toggleCarousel {
-    self.ring.carouselEnabled = !self.ring.carouselEnabled;
-    [self tick];
-}
 
 - (void)toggleKnob {
     self.ring.knobEnabled = !self.ring.knobEnabled;

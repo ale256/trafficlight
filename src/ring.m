@@ -8,10 +8,6 @@
 // straight into the keyboard's memory and survives a replug. So we note that we
 // took it, and put volume back when switched off, on quit, or — after a crash —
 // the next time we run.
-//
-// So is the carousel's animation, the one exception on the lighting side: the
-// keyboard keeps per-key colours in its own memory. It is written once, when the
-// carousel is first used, and only ever played after that.
 
 // Which keyboard this is, and what it has, comes from src/keyboards.m.
 
@@ -25,8 +21,6 @@ NSString *const RingIdle = @"idle";
 
 static NSString *const kEnabledKey = @"ringEnabled";
 static NSString *const kKnobKey    = @"ringKnob";
-static NSString *const kCarouselKey = @"padCarousel";
-static NSString *const kAnimation   = @"digits-white-on-cyan-60bpm";
 
 enum { kUsagePage = 0xFF60, kUsage = 0x61 };   // VIA's raw HID interface, on every keyboard
 enum { kSet = 0x07, kGet = 0x08, kReportSize = 32 };
@@ -55,6 +49,7 @@ static NSNumber *Hue(NSString *state) {
 static uint8_t Saturation(NSString *state) { return [state isEqualToString:RingIdle] ? 0 : 255; }
 // Cyan: no light uses it, and it looks far brighter than blue at the same level.
 enum { kPadHue = 128, kOldPadHue = 170 };   // the blue an earlier version used
+enum { kOldCarouselEffect = 45 };             // what an earlier version left the ATM 98's keys on
 
 // A question, tagged. The keyboard answers everyone who has it open at once, so a
 // configurator's questions come back to us too, and an answer from just before we
@@ -84,41 +79,6 @@ static NSArray<NSData *> *SolidState(uint8_t channel, NSString *state) {
 static NSArray<NSData *> *KeysSolid(uint8_t channel) {
     return [@[Report(kSet, channel, kRingEffect, kOff, 0)]
             arrayByAddingObjectsFromArray:Solid(channel, kPadHue)];
-}
-
-#pragma mark - the carousel's animation
-
-// A resting heart: one digit a second, 60 a minute.
-const NSTimeInterval kCarouselBeat = 1.0;
-enum { kFrameMs = 250, kFramesPerDigit = 4, kLightsPerPacket = 8, kMaxLights = 256 };
-
-// Every other key stays cyan, so the mode still shows; the digit whose turn it is
-// is white for three frames and dark for the fourth.
-// The packets follow the maker's own command for the ATM 98; a keyboard that
-// stores per-key colours some other way needs its own version of this.
-NSArray<NSData *> *CarouselAnimation(const Keyboard *k) {
-    NSMutableArray *out = [NSMutableArray array];
-    const NSUInteger lights = MIN(KeyboardLights(k), kMaxLights), frames = 9 * kFramesPerDigit,
-                     packets = (lights + kLightsPerPacket - 1) / kLightsPerPacket;
-    for (NSUInteger f = 0; f < frames; f++) {
-        uint8_t rgb[kMaxLights][3];
-        for (NSUInteger i = 0; i < lights; i++) { rgb[i][0] = 0; rgb[i][1] = 255; rgb[i][2] = 255; }
-        uint8_t lit = f % kFramesPerDigit == kFramesPerDigit - 1 ? 0 : 255;
-        NSUInteger at = KeyboardLight(k, f / kFramesPerDigit + 1);
-        rgb[at][0] = rgb[at][1] = rgb[at][2] = lit;
-        for (NSUInteger p = 0; p < packets; p++) {
-            NSUInteger first = p * kLightsPerPacket, count = MIN(kLightsPerPacket, lights - first);
-            uint8_t r[kReportSize] = { 0xF0, 0x01, f,
-                (f == frames - 1 && p == packets - 1) ? 0xFF : p,   // the last one says "done"
-                255, kFrameMs, count * 3 };
-            memcpy(r + 7, rgb[first], count * 3);
-            unsigned sum = 0;
-            for (int i = 0; i < kReportSize - 1; i++) sum += r[i];
-            r[kReportSize - 1] = sum & 0xFF;
-            [out addObject:[NSData dataWithBytes:r length:sizeof r]];
-        }
-    }
-    return out;
 }
 
 // Colour goes back while the light is still solid: QMK ignores a new hue in some
@@ -151,11 +111,6 @@ NSArray<NSData *> *BacklightReports(uint8_t channel, NSArray<NSNumber *> *s) {
     return s[0].intValue ? solid : [solid arrayByAddingObject:Brightness(channel, kLevel)];
 }
 
-// Through solid on the way, which also starts the animation from its first frame.
-static NSArray<NSData *> *CarouselReports(uint8_t channel, uint8_t effect, NSArray<NSNumber *> *s) {
-    return [BacklightReports(channel, s) arrayByAddingObject:Report(kSet, channel, kRingEffect, effect, 0)];
-}
-
 NSArray<NSData *> *BacklightRestoreReports(uint8_t channel, NSArray<NSNumber *> *s) {
     NSArray *back = Unsolid(channel, s);
     return s[0].intValue ? back : [back arrayByAddingObject:Brightness(channel, 0)];
@@ -185,7 +140,6 @@ NSArray<NSData *> *KnobReports(NSArray<NSNumber *> *keys, BOOL ours) {
 @interface Zone : NSObject
 @property (nonatomic) BOOL isRing;              // else the lights under the keys
 @property (nonatomic) uint8_t channel;          // from the keyboard; 0 while there is none
-@property (nonatomic) uint8_t customEffect;
 @property (nonatomic, copy) NSString *name;     // what it is saved as, before the keyboard's id
 @property (nonatomic, copy) NSString *key;      // defaults key; present while we hold it
 @property (nonatomic, copy) NSString *wanted;   // nil: should be as you had it
@@ -210,7 +164,6 @@ NSArray<NSData *> *KnobReports(NSArray<NSNumber *> *keys, BOOL ours) {
 - (void)useKeyboard:(const Keyboard *)k {
     [self forget];
     self.channel = k ? (self.isRing ? k->ringChannel : k->keysChannel) : 0;
-    self.customEffect = k ? k->customEffect : 0;
     self.key = k ? [NSString stringWithFormat:@"%@.%@", self.name, KeyboardID(k)] : nil;
 }
 
@@ -223,10 +176,7 @@ NSArray<NSData *> *KnobReports(NSArray<NSNumber *> *keys, BOOL ours) {
 }
 
 - (NSArray<NSData *> *)reports {
-    if (self.isRing) return RingReports(self.channel, self.wanted);
-    return [self.wanted isEqualToString:@"carousel"]
-        ? CarouselReports(self.channel, self.customEffect, self.saved)
-        : BacklightReports(self.channel, self.saved);
+    return self.isRing ? RingReports(self.channel, self.wanted) : BacklightReports(self.channel, self.saved);
 }
 
 - (NSArray<NSData *> *)restoreReports {
@@ -239,7 +189,7 @@ NSArray<NSData *> *KnobReports(NSArray<NSNumber *> *keys, BOOL ours) {
     if (self.isRing && s[1].intValue == kSolid && s[3].intValue == 0 && s[4].intValue == 0) return YES;   // white
     if (s[4].intValue != 255) return NO;
     if (!self.isRing)
-        return (s[1].intValue == kSolid || (self.customEffect && s[1].intValue == self.customEffect)) &&
+        return (s[1].intValue == kSolid || s[1].intValue == kOldCarouselEffect) &&
                (s[3].intValue == kPadHue || s[3].intValue == kOldPadHue);
     if (s[1].intValue != kSolid) return NO;
     for (NSString *state in @[@"waiting", @"done", @"running", @"error"])
@@ -260,8 +210,6 @@ NSArray<NSData *> *KnobReports(NSArray<NSNumber *> *keys, BOOL ours) {
     EventHotKeyRef _hotkeys[2];
     uint8_t _knobRound;
     BOOL _quitting;
-    BOOL _padMode, _storing;
-    dispatch_semaphore_t _stored;   // one per packet the keyboard takes
 }
 
 static void Arrived(void *ctx, IOReturn r, void *sender, IOHIDDeviceRef device) {
@@ -318,9 +266,7 @@ static OSStatus Turned(EventHandlerCallRef next, EventRef event, void *ctx) {
 - (NSString *)keyboardName { return _keyboard ? @(_keyboard->name) : nil; }
 - (BOOL)hasRing { return _keyboard && _keyboard->ringChannel; }
 - (BOOL)hasKnob { return _keyboard && _keyboard->knobLayers; }
-- (BOOL)hasCarousel { return _keyboard && _keyboard->keysChannel && _keyboard->customEffect; }
 - (NSString *)takenKey { return [@"ringKnobTaken." stringByAppendingString:KeyboardID(_keyboard)]; }
-- (NSString *)storedKey { return [@"padAnimation." stringByAppendingString:KeyboardID(_keyboard)]; }
 
 - (BOOL)enabled { return [NSUserDefaults.standardUserDefaults boolForKey:kEnabledKey]; }
 
@@ -334,17 +280,6 @@ static OSStatus Turned(EventHandlerCallRef next, EventRef event, void *ctx) {
 - (void)setKnobEnabled:(BOOL)on {
     [NSUserDefaults.standardUserDefaults setBool:on forKey:kKnobKey];
     [self syncKnob];
-}
-
-- (BOOL)carouselEnabled { return [NSUserDefaults.standardUserDefaults boolForKey:kCarouselKey]; }
-
-- (void)setCarouselEnabled:(BOOL)on {
-    [NSUserDefaults.standardUserDefaults setBool:on forKey:kCarouselKey];
-    [self showPadMode:_padMode];
-}
-
-- (BOOL)carouselPlaying {
-    return _device && [_backlight.shown isEqualToString:@"carousel"];
 }
 
 - (void)attach:(IOHIDDeviceRef)device {
@@ -401,53 +336,8 @@ static OSStatus Turned(EventHandlerCallRef next, EventRef event, void *ctx) {
 }
 
 - (void)showPadMode:(BOOL)on {
-    _padMode = on;
-    BOOL carousel = on && self.enabled && self.carouselEnabled && self.hasCarousel;
-    BOOL stored = carousel &&
-        [[NSUserDefaults.standardUserDefaults stringForKey:self.storedKey] isEqualToString:kAnimation];
-    // Only once what you had is known: the keyboard switches to the stored
-    // animation by itself as soon as one arrives, and that is not yours.
-    if (carousel && !stored && _backlight.saved) [self store];
-    _backlight.wanted = !on ? nil : (carousel && stored) ? @"carousel" : @"pad";
+    _backlight.wanted = on ? @"pad" : nil;
     [self sync];
-}
-
-- (void)restartCarousel {
-    if (!self.carouselPlaying || !_backlight.saved) return;
-    [self send:CarouselReports(_backlight.channel, _backlight.customEffect, _backlight.saved) zone:_backlight];
-}
-
-// Each packet waits for the keyboard to take it before the next goes: this is
-// written to its memory, and the maker's own page does the same. Plain cyan
-// shows meanwhile, and anything else queued for the keyboard waits its turn.
-- (void)store {
-    if (_storing || !_device || _quitting) return;
-    _storing = YES;
-    _stored = dispatch_semaphore_create(0);
-    NSArray<NSData *> *animation = CarouselAnimation(_keyboard);
-    NSString *storedKey = self.storedKey;
-    dispatch_semaphore_t taken = _stored;
-    IOHIDDeviceRef device = (IOHIDDeviceRef)CFRetain(_device);
-    dispatch_async(_writes, ^{
-        BOOL ok = YES;
-        for (NSData *r in animation) {
-            ok = !self->_quitting &&
-                 IOHIDDeviceSetReport(device, kIOHIDReportTypeOutput, 0, r.bytes,
-                                      (CFIndex)r.length) == kIOReturnSuccess &&
-                 dispatch_semaphore_wait(taken, dispatch_time(DISPATCH_TIME_NOW, NSEC_PER_SEC)) == 0;
-            if (!ok) break;
-        }
-        CFRelease(device);
-        dispatch_async(dispatch_get_main_queue(), ^{
-            self->_storing = NO;
-            self->_stored = nil;
-            if (ok) [NSUserDefaults.standardUserDefaults setObject:kAnimation forKey:storedKey];
-            // The keyboard is playing the new animation on its own by now; whatever
-            // we last said has to be said again.
-            self->_backlight.shown = nil;
-            [self showPadMode:self->_padMode];
-        });
-    });
 }
 
 - (void)listen:(BOOL)on {
@@ -509,7 +399,7 @@ static OSStatus Turned(EventHandlerCallRef next, EventRef event, void *ctx) {
     if (!z.wanted) {
         // Left lit by a run that never got to clean up: read it, then return it.
         if (!z.saved && [d arrayForKey:z.key]) { [self ask:z]; return; }
-        if (!z.saved || _storing) return;   // after the animation, or it would undo this
+        if (!z.saved) return;
         [self send:z.restoreReports zone:z];
         [d setObject:z.saved forKey:z.gaveKey];
         [d removeObjectForKey:z.key];
@@ -531,10 +421,6 @@ static OSStatus Turned(EventHandlerCallRef next, EventRef event, void *ctx) {
 }
 
 - (void)reply:(const uint8_t *)b {
-    if (b[0] == 0xF0 && b[1] == 0x01) {   // a packet of the animation was taken
-        if (_stored) dispatch_semaphore_signal(_stored);
-        return;
-    }
     if (b[kTagAt] != kTag) return;
     uint8_t round = b[kTagAt + 1];
     NSUInteger layers = _keyboard ? _keyboard->knobLayers : 0;
@@ -565,7 +451,6 @@ static OSStatus Turned(EventHandlerCallRef next, EventRef event, void *ctx) {
 - (void)handBack {
     _ring.wanted = _backlight.wanted = nil;
     _quitting = YES;
-    _storing = NO;   // the upload stops at its next packet, and what follows is queued behind it
     if (_device && _ring.saved) [self sync:_ring];
     if (_device && _backlight.saved) [self sync:_backlight];
     if (_keyboard && _keyboard->knobLayers && _keys.count == _keyboard->knobLayers * 2u) [self syncKnob];

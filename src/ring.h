@@ -9,15 +9,9 @@
 @property (nonatomic, readonly) BOOL connected;  // is a keyboard from src/keyboards.m plugged in?
 /// Which one, and what it has. Read from the keyboard itself, nothing to set.
 @property (nonatomic, readonly) NSString *keyboardName;
-@property (nonatomic, readonly) BOOL hasRing, hasKnob, hasCarousel;
+@property (nonatomic, readonly) BOOL hasRing, hasKnob;
 @property (nonatomic) BOOL enabled;              // persisted; off until asked for
 @property (nonatomic) BOOL knobEnabled;          // persisted; the knob picks lights, not volume
-/// Persisted. While the number pad is a control surface, its digits blink one
-/// after another, from an animation stored in the keyboard, and the ring shows
-/// each one's session as it does. Turning it on writes that animation once.
-@property (nonatomic) BOOL carouselEnabled;
-/// Is the stored animation playing right now, so the ring should keep time?
-@property (nonatomic, readonly) BOOL carouselPlaying;
 /// One click of the knob: +1 clockwise, -1 the other way.
 @property (nonatomic, copy) void (^onTurn)(NSInteger step);
 /// A state name, RingIdle for nothing to report, RingDark for the off half of a
@@ -26,20 +20,12 @@
 /// The lights under the keys: cyan while the number pad is a control surface,
 /// your own otherwise. Independent of `enabled`.
 - (void)showPadMode:(BOOL)on;
-/// Start the animation again from the first digit, so the ring and the keys
-/// cannot drift apart. Call it at the top of every round.
-- (void)restartCarousel;
 /// Give everything back and wait until the keyboard has been told. For quitting.
 - (void)handBack;
 @end
 
 extern NSString *const RingDark;
 extern NSString *const RingIdle;   // white: on, with nothing to say
-
-/// One digit's turn in the carousel: four frames of 250 ms, the last one dark.
-extern const NSTimeInterval kCarouselBeat;
-/// The packets that store the carousel animation in the keyboard. Exposed for the test.
-extern NSArray<NSData *> *CarouselAnimation(const Keyboard *keyboard);
 
 /// The reports that light the ring for a state, and the ones that put back what
 /// was there: {brightness, effect, speed, hue, saturation}. Exposed for the test.

@@ -24,7 +24,6 @@ static NSDictionary *ZH(void) {
         @"Keyboard: %@":          @"键盘：%@",
         @"Keyboard light ring":    @"键盘灯环",
         @"　Knob switches lights": @"　旋钮切换任务灯",
-        @"　Number keys take turns with the ring": @"　数字键与灯环轮播",
         @"Dismiss every light":   @"清掉所有灯",
         @"Quit TrafficLight":     @"退出 TrafficLight",
         // panel

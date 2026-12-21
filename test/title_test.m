@@ -10,7 +10,8 @@
 extern NSString *BarTitle(NSArray<NSDictionary *> *sessions, BOOL flashOn);
 extern NSString *NextPick(NSArray<NSDictionary *> *sessions, NSString *picked, NSInteger step);
 extern NSString *PickLabel(NSArray<NSDictionary *> *sessions, NSString *picked);
-extern NSString *CarouselState(NSArray<NSDictionary *> *sessions, NSUInteger slot);
+extern NSString *RingNow(NSArray<NSDictionary *> *sessions, NSString *picked, NSUInteger quarter);
+extern NSDictionary *RingSession(NSArray<NSDictionary *> *sessions, NSString *picked, NSUInteger quarter);
 extern NSString *RingState(NSArray<NSDictionary *> *sessions, BOOL flashOn);
 extern NSString *Effective(NSString *raw, NSTimeInterval age);
 extern NSInteger Rank(NSString *state);
@@ -238,44 +239,33 @@ int main(void) { @autoreleasepool {
     expect(@"a real change is believed",
            [SettleSaved(@[@20, @9, @0, @1, @2], @[@57, @9, @0, @1, @2])[0] stringValue], @"20");
 
-    // The carousel: nine digits, four frames each, 13 packets a frame.
     // Keyboards are found by their USB id, and nothing else.
     expect(@"the ATM 98 is known by its id", atm ? @(atm->name) : @"nil", @"Angry Miao ATM 98");
     expect(@"its id names its settings",     KeyboardID(atm), @"6212-0210");
     expect(@"another id is not it",          KeyboardFor(0x6212, 0x0211) ? @"found" : @"nil", @"nil");
-    expect(@"every light is counted",        [@(KeyboardLights(atm)) stringValue], @"98");
-    NSMutableArray *digits = [NSMutableArray array];
-    for (NSUInteger d = 1; d <= 9; d++) [digits addObject:[@(KeyboardLight(atm, d)) stringValue]];
-    expect(@"the digits' lights", [digits componentsJoinedByString:@" "], @"72 71 70 66 67 68 36 35 34");
-    NSArray<NSData *> *anim = CarouselAnimation(atm);
-    expect(@"the animation is 36 frames", [@(anim.count) stringValue], @"468");
-    BOOL sums = YES;
-    for (NSData *p in anim) {
-        const uint8_t *b = p.bytes; unsigned s = 0;
-        for (int i = 0; i < 31; i++) s += b[i];
-        sums = sums && b[0] == 0xF0 && b[1] == 0x01 && b[31] == (s & 0xFF);
-    }
-    expect(@"every packet is well formed", sums ? @"yes" : @"no", @"yes");
-    NSString *(^light)(NSUInteger, NSUInteger, NSUInteger) = ^(NSUInteger frame, NSUInteger packet, NSUInteger at) {
-        const uint8_t *b = anim[frame * 13 + packet].bytes;
-        return [NSString stringWithFormat:@"%02x%02x%02x", b[7 + 3 * at], b[8 + 3 * at], b[9 + 3 * at]];
-    };
-    // 1 is light 72 (fifth row, right to left), 2 is light 71.
-    expect(@"1 is white in its frames",   light(0, 9, 0), @"ffffff");
-    expect(@"and dark in its fourth",     light(3, 9, 0), @"000000");
-    expect(@"then cyan while 2 has a turn", light(4, 9, 0), @"00ffff");
-    expect(@"2 is white in its turn",     light(4, 8, 7), @"ffffff");
-    const uint8_t *last = anim.lastObject.bytes;
-    expect(@"a second a digit, like a resting heart",
-           [NSString stringWithFormat:@"%d ms x 4", ((const uint8_t *)anim[0].bytes)[5]], @"250 ms x 4");
-    expect(@"the last packet ends it",    [NSString stringWithFormat:@"%d %d %d", last[2], last[3], last[6]], @"35 255 6");
 
-    NSArray *numbered = @[@{@"effective": @"waiting", @"slot": @1}, @{@"effective": @"running", @"slot": @3},
-                          @{@"effective": @"idle", @"slot": @2}];
-    expect(@"the ring shows 1's state",   CarouselState(numbered, 1), @"waiting");
-    expect(@"and 3's",                    CarouselState(numbered, 3), @"running");
-    expect(@"an idle one is white",       CarouselState(numbered, 2), RingIdle);
-    expect(@"an empty number is white",   CarouselState(numbered, 9), RingIdle);
+    // The ring takes the busy sessions in turn, a second (four quarters) each,
+    // dark for the last quarter so two of one colour still read as two.
+    NSArray *turns = @[@{@"id": @"w", @"effective": @"waiting", @"held": @100},
+                       @{@"id": @"r", @"effective": @"running", @"held": @100},
+                       @{@"id": @"i", @"effective": @"idle",    @"held": @100}];
+    NSString *(^ring)(NSArray *, NSString *, NSUInteger, NSUInteger) =
+        ^(NSArray *ss, NSString *picked, NSUInteger from, NSUInteger to) {
+            NSMutableArray *a = [NSMutableArray array];
+            for (NSUInteger q = from; q <= to; q++) [a addObject:RingNow(ss, picked, q)];
+            return [a componentsJoinedByString:@" "];
+        };
+    expect(@"each busy one a second, in turn", ring(turns, nil, 0, 8),
+           @"waiting waiting waiting dark running running running dark waiting");
+    expect(@"one alone stays lit", ring(@[turns[1]], nil, 0, 4), @"running running running running running");
+    expect(@"nothing busy is white", ring(@[turns[2]], nil, 0, 1), @"idle idle");
+    NSArray *fresh = @[turns[0], @{@"id": @"d", @"effective": @"done", @"held": @1}];
+    expect(@"a fresh finish flashes white", ring(fresh, nil, 0, 3), @"idle dark idle dark");
+    NSArray *older = @[turns[0], @{@"id": @"d", @"effective": @"done", @"held": @4}];
+    expect(@"three seconds on it takes its turn", ring(older, nil, 4, 6), @"done done done");
+    expect(@"a picked one holds the ring", ring(turns, @"r", 0, 3), @"running running running running");
+    expect(@"Enter means what the ring shows", RingSession(turns, nil, 5)[@"id"], @"r");
+    expect(@"and the flash while it flashes",  RingSession(fresh, nil, 9)[@"id"], @"d");
 
     printf("\n%s\n", failures ? [[NSString stringWithFormat:@"%d FAILED", failures] UTF8String]
                               : "all passed");
