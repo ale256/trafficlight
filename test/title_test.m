@@ -7,6 +7,7 @@
 #import "../src/pad.h"
 #import "../src/keyboards.h"
 
+extern BOOL ConfirmDismiss(NSDictionary *, NSDictionary *, NSTimeInterval);
 extern NSString *BarTitle(NSArray<NSDictionary *> *sessions, BOOL flashOn);
 extern NSString *NextPick(NSArray<NSDictionary *> *sessions, NSString *picked, NSInteger step);
 extern NSString *PickLabel(NSArray<NSDictionary *> *sessions, NSString *picked);
@@ -187,6 +188,13 @@ int main(void) { @autoreleasepool {
     expect(@"and goes back", knob(@[@0x6B, @0x6C, @0x4E, @0x4B], NO), @"0.0=aa 0.1=a9");
     expect(@"twice is a no-op", knob(@[@0x6B, @0x6C], YES), @"");
     expect(@"leave F18 and F19 alone", knob(@[@0x6D, @0x6E], NO), @"");
+
+    NSDictionary *light = @{@"id":@"a", @"codexTurn":@"one"};
+    expect(@"first decimal only prompts", ConfirmDismiss(nil, light, 0) ? @"remove" : @"ask", @"ask");
+    expect(@"second tap confirms", ConfirmDismiss(light, light, 2.9) ? @"yes" : @"no", @"yes");
+    expect(@"prompt expires", ConfirmDismiss(light, light, 3) ? @"yes" : @"no", @"no");
+    expect(@"never remove another light", ConfirmDismiss(light, @{@"id":@"b", @"codexTurn":@"one"}, 1) ? @"yes" : @"no", @"no");
+    expect(@"protect the next turn", ConfirmDismiss(light, @{@"id":@"a", @"codexTurn":@"two"}, 1) ? @"yes" : @"no", @"no");
 
     // A key keeps meaning the same session, whatever the urgency order does.
     NSString *(^slots)(NSDictionary *, NSArray *) = ^(NSDictionary *old, NSArray *ids) {

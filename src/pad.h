@@ -7,7 +7,7 @@
 @property (nonatomic) BOOL enabled;            // persisted; does Num switch modes at all?
 @property (nonatomic, readonly) BOOL active;   // are the keys ours right now?
 @property (nonatomic, copy) void (^onModeChange)(void);
-/// "0"-"9", "/", "*", "-", "+" or "enter".
+/// "0"-"9", "/", "*", "-", "+", "." or "enter".
 @property (nonatomic, copy) void (^onKey)(NSString *key);
 @end
 

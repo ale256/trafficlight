@@ -175,6 +175,7 @@ from the menu bar under **Number pad opens sessions**; after that the **Num** ke
 |---|---|
 | `1`–`9` | the session with that number |
 | `0` | the most urgent one |
+| `.` | Dismiss the current light. Press once to see its name, then again within 3 seconds to confirm. The conversation stays intact. |
 | `Enter` | the one the ring is showing right now |
 | `/` `*` `-` | Claude, ChatGPT, Cursor |
 | `+` | a new Claude Code session |

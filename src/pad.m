@@ -8,8 +8,7 @@
 static NSString *const kPadKey = @"padEnabled";
 enum { kPadSignature = 'TLpd' };
 
-// Entry 0 is the switch; the rest are only ours while the mode is on. The
-// decimal point is left to type one.
+// Entry 0 is the switch; the rest are only ours while the mode is on.
 static const struct { UInt32 code; const char *name; } kKeys[] = {
     { kVK_ANSI_KeypadClear, "num" },
     { kVK_ANSI_Keypad0, "0" }, { kVK_ANSI_Keypad1, "1" }, { kVK_ANSI_Keypad2, "2" },
@@ -18,12 +17,13 @@ static const struct { UInt32 code; const char *name; } kKeys[] = {
     { kVK_ANSI_Keypad9, "9" },
     { kVK_ANSI_KeypadDivide, "/" }, { kVK_ANSI_KeypadMultiply, "*" },
     { kVK_ANSI_KeypadMinus, "-" },  { kVK_ANSI_KeypadPlus, "+" },
-    { kVK_ANSI_KeypadEnter, "enter" },
+    { kVK_ANSI_KeypadEnter, "enter" }, { kVK_ANSI_KeypadDecimal, "." },
 };
 enum { kKeyCount = sizeof kKeys / sizeof kKeys[0] };
 
 @implementation Pad {
     EventHotKeyRef _refs[kKeyCount];
+    BOOL _decimalDown;
 }
 
 static OSStatus Pressed(EventHandlerCallRef next, EventRef event, void *ctx) {
@@ -31,14 +31,22 @@ static OSStatus Pressed(EventHandlerCallRef next, EventRef event, void *ctx) {
     if (GetEventParameter(event, kEventParamDirectObject, typeEventHotKeyID, NULL,
                           sizeof which, NULL, &which) != noErr ||
         which.signature != kPadSignature || which.id >= kKeyCount) return eventNotHandledErr;
-    [(__bridge Pad *)ctx press:which.id];
+    Pad *pad = (__bridge Pad *)ctx;
+    BOOL down = GetEventKind(event) == kEventHotKeyPressed;
+    // A held key must never count as two taps.
+    if (kKeys[which.id].code == kVK_ANSI_KeypadDecimal) {
+        if (down && pad->_decimalDown) return noErr;
+        pad->_decimalDown = down;
+    }
+    if (down) [pad press:which.id];
     return noErr;
 }
 
 - (instancetype)init {
     if (!(self = [super init])) return nil;
-    EventTypeSpec pressed = { kEventClassKeyboard, kEventHotKeyPressed };
-    InstallApplicationEventHandler(Pressed, 1, &pressed, (__bridge void *)self, NULL);
+    EventTypeSpec keys[] = {{ kEventClassKeyboard, kEventHotKeyPressed },
+                            { kEventClassKeyboard, kEventHotKeyReleased }};
+    InstallApplicationEventHandler(Pressed, 2, keys, (__bridge void *)self, NULL);
     [self take];
     return self;
 }
@@ -63,6 +71,7 @@ static OSStatus Pressed(EventHandlerCallRef next, EventRef event, void *ctx) {
 }
 
 - (void)take {
+    if (!_active) _decimalDown = NO;
     for (UInt32 i = 0; i < kKeyCount; i++) {
         BOOL want = self.enabled && (i == 0 || _active);
         if (want && !_refs[i]) {

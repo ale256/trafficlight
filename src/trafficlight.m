@@ -218,6 +218,12 @@ void PromptRename(NSString *path, NSString *defaultName, NSString *currentName) 
                               NSCharacterSet.whitespaceAndNewlineCharacterSet]);
 }
 
+// Only confirm the exact light that was shown in the prompt.
+BOOL ConfirmDismiss(NSDictionary *pending, NSDictionary *current, NSTimeInterval elapsed) {
+    return elapsed >= 0 && elapsed < 3 && [pending[@"id"] isEqual:current[@"id"]] &&
+           [(pending[@"codexTurn"] ?: @"") isEqual:(current[@"codexTurn"] ?: @"")];
+}
+
 @interface Controller : NSObject <NSMenuDelegate>
 @property (nonatomic, strong) NSStatusItem *item;
 @property (nonatomic, strong) NSArray<NSDictionary *> *sessions;
@@ -225,6 +231,8 @@ void PromptRename(NSString *path, NSString *defaultName, NSString *currentName) 
 @property (nonatomic, strong) Ring *ring;
 @property (nonatomic, strong) Pad *pad;
 @property (nonatomic) BOOL flashOn;
+@property (nonatomic, copy) NSDictionary *pendingDismiss;
+@property (nonatomic, strong) NSDate *askedAt;
 @property (nonatomic, copy) NSString *picked;   // the light the knob is on, by id
 @property (nonatomic, strong) NSDate *pickedAt;
 @property (nonatomic, strong) NSTimer *quarters;   // the ring's clock
@@ -247,7 +255,7 @@ void PromptRename(NSString *path, NSString *defaultName, NSString *currentName) 
     __weak Controller *weak = self;
     self.ring.onTurn = ^(NSInteger step) { [weak turn:step]; };
     self.pad = [[Pad alloc] init];
-    self.pad.onModeChange = ^{ [weak tick]; };
+    self.pad.onModeChange = ^{ weak.pendingDismiss = nil; [weak tick]; };
     self.pad.onKey = ^(NSString *key) { [weak padKey:key]; };
     [NSNotificationCenter.defaultCenter addObserver:self selector:@selector(willQuit)
                                                name:NSApplicationWillTerminateNotification object:nil];
@@ -299,6 +307,9 @@ void PromptRename(NSString *path, NSString *defaultName, NSString *currentName) 
     self.flashOn = !self.flashOn;
     self.sessions = [self numberedSessions];
     [self.ring showPadMode:self.pad.active];
+    if (self.pendingDismiss && !ConfirmDismiss(self.pendingDismiss,
+            RingSession(self.sessions, self.picked, self.quarter), -self.askedAt.timeIntervalSinceNow))
+        self.pendingDismiss = nil;
     if (-self.pickedAt.timeIntervalSinceNow > kPickFor) self.picked = nil;
     [self.hud updateWithSessions:self.sessions flashOn:self.flashOn];
     [self showLights];
@@ -308,6 +319,12 @@ void PromptRename(NSString *path, NSString *defaultName, NSString *currentName) 
     self.item.button.title = [NSString stringWithFormat:@"%@%@%@", self.pad.active ? @"⌨ " : @"",
                               BarTitle(self.sessions, self.flashOn),
                               PickLabel(self.sessions, self.picked)];
+    if (self.pendingDismiss) {
+        NSString *name = DisplayName(self.pendingDismiss);
+        if (name.length > 16) name = [[name substringWithRange:
+            [name rangeOfComposedCharacterSequencesForRange:NSMakeRange(0, 15)]] stringByAppendingString:@"…"];
+        self.item.button.title = [NSString stringWithFormat:TLStr(@"Dismiss %@? Press . again"), name];
+    }
     [self showRing];
 }
 
@@ -326,6 +343,7 @@ void PromptRename(NSString *path, NSString *defaultName, NSString *currentName) 
 // One click of the knob. The ring dips dark first: going from one green light to
 // the next would otherwise look like nothing happened.
 - (void)turn:(NSInteger)step {
+    self.pendingDismiss = nil;
     self.picked = NextPick(self.sessions, self.picked, step);
     self.pickedAt = [NSDate date];
     [self showLights];
@@ -339,6 +357,26 @@ void PromptRename(NSString *path, NSString *defaultName, NSString *currentName) 
 // Enter opens what the ring is showing right now; 0 always opens the most
 // urgent one.
 - (void)padKey:(NSString *)key {
+    if ([key isEqual:@"."]) {
+        NSDictionary *target = RingSession(self.sessions, self.picked, self.quarter);
+        if (!target) { self.pendingDismiss = nil; [self showLights]; NSBeep(); return; }
+        if (ConfirmDismiss(self.pendingDismiss, target, -self.askedAt.timeIntervalSinceNow)) {
+            // Re-read before removal in case a new turn arrived between UI ticks.
+            NSDictionary *current = RingSession(ReadSessions(), self.picked, self.quarter);
+            if (!ConfirmDismiss(self.pendingDismiss, current, -self.askedAt.timeIntervalSinceNow) ||
+                ![NSFileManager.defaultManager removeItemAtPath:current[@"path"] error:NULL]) NSBeep();
+            self.pendingDismiss = nil;
+            self.picked = nil;
+            [self tick];
+            return;
+        }
+        self.pendingDismiss = target;
+        self.picked = target[@"id"];
+        self.pickedAt = self.askedAt = [NSDate date];
+        [self showLights];
+        return;
+    }
+    if (self.pendingDismiss) { self.pendingDismiss = nil; [self showLights]; }
     if ([key isEqualToString:@"/"]) { OpenApp(@"claude"); return; }
     if ([key isEqualToString:@"*"]) { OpenApp(@"codex");  return; }
     if ([key isEqualToString:@"-"]) { OpenApp(@"cursor"); return; }

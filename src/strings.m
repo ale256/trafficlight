@@ -16,6 +16,7 @@ static NSDictionary *ZH(void) {
         // menu bar
         @"No active sessions": @"没有活动的 session",
         @"All idle":           @"全部空闲",
+        @"Dismiss %@? Press . again": @"清掉「%@」？再按一次 . 确认",
         @"Dismiss one light":  @"清掉某一盏灯",
         @"Rename one light":   @"重命名某一盏灯",
         @"Desktop panel":      @"桌面悬浮窗",
