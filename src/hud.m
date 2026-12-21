@@ -7,6 +7,7 @@
 // corner grip to set how wide it is and how many rows it will show.
 
 #import "hud.h"
+#import "session.h"
 #import "strings.h"
 
 static const CGFloat kRowH   = 26;
@@ -20,6 +21,7 @@ static const CGFloat kPad    = 8;
 static const CGFloat kFootH  = 18;
 static const CGFloat kGripH  = 18;
 static const NSTimeInterval kBlinkFor = 6;   // matches the menu bar's blink window
+static const CGFloat kWash = 0.28;           // how strongly a row not on the ring shows its colour
 
 // The size the panel starts at, and how far the grip may take it. The width
 // floor keeps a row readable — a name, a state and an age still fit — and the
@@ -50,6 +52,13 @@ static NSColor *Ink(CGFloat alpha) {
     return [NSColor.labelColor colorWithAlphaComponent:alpha];
 }
 
+// Black or white, whichever reads better on this colour.
+static NSColor *OnColor(NSColor *c) {
+    NSColor *rgb = [c colorUsingColorSpace:NSColorSpace.sRGBColorSpace];
+    CGFloat luma = 0.2126 * rgb.redComponent + 0.7152 * rgb.greenComponent + 0.0722 * rgb.blueComponent;
+    return luma > 0.55 ? NSColor.blackColor : NSColor.whiteColor;
+}
+
 static CGFloat ClampWidth(CGFloat w) { return MIN(MAX(round(w), kMinWidth), kMaxWidth); }
 
 static NSUInteger ClampRows(NSInteger n) {
@@ -71,6 +80,28 @@ static NSString *AgentOf(NSDictionary *session) {
 // nothing moves. So the top block is still the one shouting loudest, and a
 // second session of the same app sits with its own kind instead of wherever its
 // clock happened to put it.
+// How many rows each block gets out of a panel that cannot hold them all. Round
+// by round, one row at a time, so every block has a row before any block has a
+// second. Spending the budget in order instead — the whole of the first group,
+// then whatever is left — is how ten Claude sessions take a ten-row panel and
+// the Cursor block vanishes from it entirely, header and all, which is the one
+// block you would have opened the panel to look at.
+NSArray<NSNumber *> *RowQuota(NSArray<NSArray *> *groups, NSUInteger budget) {
+    NSMutableArray<NSNumber *> *quota = [NSMutableArray array];
+    for (NSUInteger i = 0; i < groups.count; i++) [quota addObject:@0];
+    for (BOOL gave = YES; gave && budget; ) {
+        gave = NO;
+        for (NSUInteger i = 0; i < groups.count && budget; i++) {
+            NSUInteger got = quota[i].unsignedIntegerValue;
+            if ([groups[i] count] <= got) continue;
+            quota[i] = @(got + 1);
+            budget--;
+            gave = YES;
+        }
+    }
+    return quota;
+}
+
 static NSArray<NSArray<NSDictionary *> *> *GroupByAgent(NSArray<NSDictionary *> *sessions) {
     NSMutableArray<NSString *> *order = [NSMutableArray array];
     NSMutableDictionary<NSString *, NSMutableArray *> *byAgent = [NSMutableDictionary dictionary];
@@ -87,15 +118,6 @@ static NSArray<NSArray<NSDictionary *> *> *GroupByAgent(NSArray<NSDictionary *> 
     NSMutableArray *groups = [NSMutableArray array];
     for (NSString *agent in order) [groups addObject:byAgent[agent]];
     return groups;
-}
-
-// A lit dot: a soft halo around a solid core, so it reads as glowing rather
-// than printed. alpha carries the blink.
-static void DrawDot(NSPoint c, NSColor *color, CGFloat alpha) {
-    [[color colorWithAlphaComponent:alpha * 0.22] setFill];
-    [[NSBezierPath bezierPathWithOvalInRect:NSMakeRect(c.x - 7, c.y - 7, 14, 14)] fill];
-    [[color colorWithAlphaComponent:alpha] setFill];
-    [[NSBezierPath bezierPathWithOvalInRect:NSMakeRect(c.x - 4, c.y - 4, 8, 8)] fill];
 }
 
 static NSDictionary *Attrs(NSFont *font, NSColor *color) {
@@ -121,6 +143,9 @@ static CGFloat Draw(NSString *s, NSRect box, NSDictionary *attrs) {
 @property (nonatomic, copy) NSString *project, *name;
 @property (nonatomic, weak) NSMenu *sharedMenu;      // the panel-wide items
 @property (nonatomic) CGFloat dotAlpha;
+@property (nonatomic, copy) NSString *sessionID;
+@property (nonatomic, copy) NSString *key;           // the number pad digit that opens it
+@property (nonatomic) BOOL lit;                      // the one the ring is showing
 @end
 
 @implementation HUDRow {
@@ -139,6 +164,7 @@ SETTER(State, state)
 SETTER(Title, title)
 SETTER(Agent, agent)
 SETTER(Status, status)
+SETTER(Key, key)
 #undef SETTER
 
 // Ink() resolves against whatever appearance is current while drawing, so a
@@ -149,6 +175,11 @@ SETTER(Status, status)
     self.needsDisplay = YES;
 }
 
+- (void)setLit:(BOOL)lit {
+    if (lit == _lit) return;
+    _lit = lit; self.needsDisplay = YES;
+}
+
 - (void)setDotAlpha:(CGFloat)a {
     if (fabs(a - _dotAlpha) < 0.01) return;
     _dotAlpha = a; self.needsDisplay = YES;
@@ -156,32 +187,46 @@ SETTER(Status, status)
 
 - (void)drawRect:(NSRect)dirty {
     NSRect b = self.bounds;
-    if (_hover) {
-        [Ink(0.10) setFill];
-        [[NSBezierPath bezierPathWithRoundedRect:NSInsetRect(b, 2, 1)
-                                         xRadius:5 yRadius:5] fill];
-    }
+    // Every row is its light: a wash of its colour behind it, faint for an idle
+    // one and pulsing for a fresh finish. The row the ring is showing gets the
+    // colour at full strength, with whichever of black or white reads on it.
+    NSColor *colour = ColorFor(self.state);
+    CGFloat strength = self.lit ? 1 : kWash * (self.dotAlpha > 0 ? self.dotAlpha : 1);
+    NSBezierPath *shape = [NSBezierPath bezierPathWithRoundedRect:NSInsetRect(b, 2, 1)
+                                                          xRadius:5 yRadius:5];
+    [[colour colorWithAlphaComponent:strength] setFill];
+    [shape fill];
+    if (_hover) { [Ink(0.10) setFill]; [shape fill]; }
+    NSColor *(^ink)(CGFloat) = ^(CGFloat a) {
+        return self.lit ? [OnColor(colour) colorWithAlphaComponent:MIN(1, a + 0.25)] : Ink(a);
+    };
 
     CGFloat mid = NSMidY(b);
-    DrawDot(NSMakePoint(NSMinX(b) + 14, mid), ColorFor(self.state),
-            self.dotAlpha > 0 ? self.dotAlpha : 1);
 
     // Status hugs the right edge; whatever is left over belongs to the title.
     NSDictionary *statusAttrs = Attrs([NSFont systemFontOfSize:10.5],
-                                      Ink(0.55));
+                                      ink(0.55));
     CGFloat statusW = MIN([self.status sizeWithAttributes:statusAttrs].width, 110);
     NSRect statusBox = NSMakeRect(NSMaxX(b) - kPad - statusW, mid - 7, statusW, 14);
     Draw(self.status, statusBox, statusAttrs);
 
-    CGFloat x = NSMinX(b) + 26, avail = NSMinX(statusBox) - 6 - x;
+    // The digit that opens this row from the number pad, where the dot used to be.
+    CGFloat x = NSMinX(b) + 10;
+    if (self.key.length) {
+        NSDictionary *keyAttrs = Attrs([NSFont monospacedDigitSystemFontOfSize:11 weight:NSFontWeightSemibold],
+                                       ink(0.6));
+        Draw(self.key, NSMakeRect(x, mid - 7, 12, 14), keyAttrs);
+        x += 16;
+    }
+    CGFloat avail = NSMinX(statusBox) - 6 - x;
     NSDictionary *titleAttrs = Attrs([NSFont systemFontOfSize:12 weight:NSFontWeightMedium],
-                                     Ink(0.92));
+                                     ink(0.92));
     CGFloat titleW = MIN([self.title sizeWithAttributes:titleAttrs].width, avail);
     Draw(self.title, NSMakeRect(x, mid - 8, titleW, 16), titleAttrs);
 
     // The agent name only shows if the project name left room for it.
     NSDictionary *agentAttrs = Attrs([NSFont systemFontOfSize:9.5],
-                                     Ink(0.35));
+                                     ink(0.35));
     CGFloat agentW = [self.agent sizeWithAttributes:agentAttrs].width;
     if (avail - titleW - 6 >= agentW)
         Draw(self.agent, NSMakeRect(x + titleW + 6, mid - 6, agentW, 13), agentAttrs);
@@ -666,6 +711,13 @@ SETTER(Status, status)
 
 #pragma mark rendering
 
+// Four times a second, so it touches the rows rather than laying the panel out again.
+- (void)setLitID:(NSString *)litID {
+    if (litID == _litID || [litID isEqualToString:_litID]) return;
+    _litID = [litID copy];
+    for (HUDRow *row in _rows) row.lit = litID && [row.sessionID isEqual:litID];
+}
+
 - (void)updateWithSessions:(NSArray<NSDictionary *> *)sessions flashOn:(BOOL)flashOn {
     _sessions = sessions;
     _flashOn = flashOn;
@@ -695,12 +747,13 @@ SETTER(Status, status)
     // group that gets nothing gets no header either.
     NSMutableArray<NSDictionary *> *shown = [NSMutableArray array];
     NSMutableArray<NSArray *> *blocks = [NSMutableArray array];   // what each header covers
-    for (NSArray<NSDictionary *> *g in groups) {
-        if (shown.count >= _maxRows) break;
-        NSArray *take = g.count > _maxRows - shown.count
-            ? [g subarrayWithRange:NSMakeRange(0, _maxRows - shown.count)] : g;
-        [blocks addObject:take];
-        [shown addObjectsFromArray:take];
+    NSArray<NSNumber *> *quota = RowQuota(groups, _maxRows);
+    for (NSUInteger i = 0; i < groups.count; i++) {
+        NSUInteger take = quota[i].unsignedIntegerValue;
+        if (take == 0) continue;
+        NSArray *rows = [groups[i] subarrayWithRange:NSMakeRange(0, take)];
+        [blocks addObject:rows];
+        [shown addObjectsFromArray:rows];
     }
 
     // Grow or shrink the view pools, then refill them. Views redraw only on change.
@@ -745,14 +798,24 @@ SETTER(Status, status)
             y += kRowH;
             row.state  = state;
             row.title   = DisplayName(s);
-            row.project = s[@"project"] ?: @"?";
+            row.key     = s[@"key"] ? [s[@"key"] stringValue] : nil;
+            row.project = DefaultName(s);
             row.name    = s[@"name"];
-            // Under a header the agent name is already said once, above.
-            row.agent  = headed ? @"" : (s[@"agent"] ?: @"");
+            // The small print after the title. A row called by its window's
+            // title still wants its directory somewhere, so that goes here;
+            // the agent's name joins it unless a header already said it.
+            NSString *dir = s[@"project"] ?: @"";
+            if ([dir isEqualToString:DisplayName(s)]) dir = @"";
+            NSString *agent = headed ? @"" : (s[@"agent"] ?: @"");
+            row.agent  = (agent.length && dir.length)
+                       ? [NSString stringWithFormat:@"%@ · %@", agent, dir]
+                       : (dir.length ? dir : agent);
             row.status = [NSString stringWithFormat:@"%@ %@", Label(state),
                                                     HumanAge([s[@"held"] doubleValue])];
             row.cwd    = s[@"cwd"];
             row.path   = s[@"path"];
+            row.sessionID = s[@"id"];
+            row.lit    = _litID && [s[@"id"] isEqual:_litID];
             // A finish blinks for a few seconds, then holds steady.
             BOOL fresh = [s[@"held"] doubleValue] < kBlinkFor;
             row.dotAlpha = ([state isEqualToString:@"done"] && !flashOn && fresh) ? 0.25

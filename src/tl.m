@@ -7,19 +7,15 @@
 //   tl report --agent claude --event PreToolUse [--state running] [--session ID]
 //   tl end    --agent claude [--session ID]
 //   tl cursor                 -- read Cursor's lights out of its state database
+//   tl serve                  -- the same lights in a browser, for a phone
 //   tl list | tl clear | tl dir | tl log
 
 #import <Foundation/Foundation.h>
 #import <sqlite3.h>
+#include <sys/sysctl.h>
+#import "serve.h"
+#import "session.h"
 #import "strings.h"
-
-static NSString *StateDir(void) {
-    // TL_DIR exists so the tests can run against a scratch directory —
-    // NSHomeDirectory() ignores $HOME, so there's no other way to redirect it.
-    NSString *override = NSProcessInfo.processInfo.environment[@"TL_DIR"];
-    if (override.length) return override;
-    return [NSHomeDirectory() stringByAppendingPathComponent:@".trafficlight/sessions"];
-}
 
 // Every invocation leaves a line behind. Hooks fire out of sight, so when a
 // light gets stuck the only way to tell "wrong state written" from "event never
@@ -42,17 +38,6 @@ static void AppendLog(NSString *line) {
     [fh seekToEndOfFile];
     [fh writeData:data];
     [fh closeFile];
-}
-
-// The names given to lights in the menu bar app live here, one sidecar for all
-// sessions, keyed by state-file basename. Read-only from this side: `tl` never
-// renames anything, it just shows what the lights are actually called.
-static NSDictionary *Aliases(void) {
-    NSString *path = [[StateDir() stringByDeletingLastPathComponent]
-                      stringByAppendingPathComponent:@"names.json"];
-    NSData *d = [NSData dataWithContentsOfFile:path];
-    id obj = d ? [NSJSONSerialization JSONObjectWithData:d options:0 error:NULL] : nil;
-    return [obj isKindOfClass:NSDictionary.class] ? obj : @{};
 }
 
 static NSDictionary *ParseArgs(NSArray<NSString *> *argv) {
@@ -118,6 +103,28 @@ static BOOL ToolErrored(NSDictionary *payload) {
     return resp[@"error"] != nil;
 }
 
+// Tools that stop and ask you something. The turn is still open while they
+// wait, so no Stop fires and the idle Notification is a minute away — but the
+// agent cannot move until you answer, which is exactly what red means. Green
+// here is the lie that leaves a question sitting unanswered in a window you are
+// not looking at.
+static BOOL AsksYou(NSString *tool) {
+    return [tool isEqualToString:@"AskUserQuestion"] ||
+           [tool isEqualToString:@"ExitPlanMode"];
+}
+
+// The question itself, when the tool carries one, so the row can say what it
+// is waiting on rather than which tool is doing the waiting.
+static NSString *Asked(NSDictionary *payload) {
+    id input = payload[@"tool_input"];
+    if (![input isKindOfClass:NSDictionary.class]) return nil;
+    id qs = input[@"questions"];
+    if (![qs isKindOfClass:NSArray.class] || ![qs count]) return nil;
+    id q = [qs firstObject];
+    return [q isKindOfClass:NSDictionary.class] && [q[@"question"] isKindOfClass:NSString.class]
+           ? q[@"question"] : nil;
+}
+
 // Session ids and agent names become filenames, so keep them boring.
 // djb2, just enough to keep two same-named directories apart.
 static NSString *ShortHash(NSString *s) {
@@ -132,6 +139,16 @@ static NSString *Slug(NSString *s) {
     NSString *out = [[s componentsSeparatedByCharactersInSet:bad] componentsJoinedByString:@"-"];
     if (out.length == 0) return @"unknown";
     return out.length > 80 ? [out substringToIndex:80] : out;
+}
+
+// A shell command is written the way it was typed, newlines and all, and a row
+// has one line to say it in.
+static NSString *OneLine(NSString *s) {
+    NSArray *words = [s componentsSeparatedByCharactersInSet:
+                      NSCharacterSet.whitespaceAndNewlineCharacterSet];
+    NSMutableArray *kept = [NSMutableArray array];
+    for (NSString *w in words) if (w.length) [kept addObject:w];
+    return [kept componentsJoinedByString:@" "];
 }
 
 // A session with no project of its own — a plain chat, or one whose harness
@@ -188,6 +205,28 @@ static NSString *CursorDB(void) {
             @"Library/Application Support/Cursor/User/globalStorage/state.vscdb"];
 }
 
+// Read-only, and said so in the URI, because the app that owns the file is
+// writing to it the entire time we are reading it.
+static sqlite3 *OpenReadOnly(NSString *path) {
+    if (![NSFileManager.defaultManager fileExistsAtPath:path]) return NULL;
+    NSString *uri = [NSString stringWithFormat:@"file:%@?mode=ro",
+                     [path stringByAddingPercentEncodingWithAllowedCharacters:
+                      NSCharacterSet.URLPathAllowedCharacterSet]];
+    sqlite3 *db = NULL;
+    if (sqlite3_open_v2(uri.UTF8String, &db, SQLITE_OPEN_READONLY | SQLITE_OPEN_URI,
+                        NULL) != SQLITE_OK) {
+        if (db) sqlite3_close(db);
+        return NULL;
+    }
+    return db;
+}
+
+static NSTimeInterval FileTouched(NSString *path) {
+    NSDictionary *a = [NSFileManager.defaultManager attributesOfItemAtPath:path error:NULL];
+    id when = a[NSFileModificationDate];
+    return [when isKindOfClass:NSDate.class] ? [when timeIntervalSince1970] : 0;
+}
+
 static NSDictionary *DictAt(NSDictionary *d, NSString *key) {
     id v = d[key];
     return [v isKindOfClass:NSDictionary.class] ? v : nil;
@@ -208,6 +247,141 @@ static NSString *CursorState(NSDictionary *v) {
     return nil;
 }
 
+// Every command Cursor's agent runs gets a file of its own, at
+// ~/.cursor/projects/<project>/terminals/<shell>.txt: a short front matter
+// block, then that command's output as it arrives. The block is padded to a
+// fixed width and rewritten in place, so `status:` appears the moment the
+// command ends and nothing below it moves — which makes "has a command, has no
+// status" the file's own word that it is still running.
+//
+// Worth reading because the database says nothing about it. A background
+// command is precisely the one that outlives the turn that started it: the
+// conversation goes quiet, its light turns yellow, and the training run it
+// kicked off an hour ago is still going. These files are where that shows.
+static NSString *ShellsRoot(void) {
+    NSString *override = NSProcessInfo.processInfo.environment[@"TL_CURSOR_PROJECTS"];
+    if (override.length) return override;
+    return [NSHomeDirectory() stringByAppendingPathComponent:@".cursor/projects"];
+}
+
+// One `key: value` out of a front matter block. Anything Cursor cannot write
+// bare — a command, a path with a space in it — is a JSON string, and a
+// finished record carries the padding it was rewritten with.
+static NSString *FrontMatter(NSString *block, NSString *key) {
+    NSString *prefix = [key stringByAppendingString:@": "];
+    for (NSString *line in [block componentsSeparatedByString:@"\n"]) {
+        if (![line hasPrefix:prefix]) continue;
+        NSString *v = [[line substringFromIndex:prefix.length]
+                       stringByTrimmingCharactersInSet:
+                       NSCharacterSet.whitespaceCharacterSet];
+        if (![v hasPrefix:@"\""]) return v.length ? v : nil;
+        id s = [NSJSONSerialization JSONObjectWithData:
+                [v dataUsingEncoding:NSUTF8StringEncoding]
+                options:NSJSONReadingFragmentsAllowed error:NULL];
+        return [s isKindOfClass:NSString.class] ? s : nil;
+    }
+    return nil;
+}
+
+static NSTimeInterval Stamp(NSString *iso) {
+    static NSISO8601DateFormatter *fmt;
+    static dispatch_once_t once;
+    dispatch_once(&once, ^{
+        fmt = [[NSISO8601DateFormatter alloc] init];
+        fmt.formatOptions = NSISO8601DateFormatWithInternetDateTime |
+                            NSISO8601DateFormatWithFractionalSeconds;
+    });
+    return iso ? [fmt dateFromString:iso].timeIntervalSince1970 : 0;
+}
+
+// Whether the process that block names is still the process it named. Cursor
+// quitting mid-command leaves a file that says "running" for ever, so the pid
+// has to be asked as well — and asked properly, because pids are recycled and
+// one of these files can outlive its process by months. Whatever holds the pid
+// now had to already exist when the command was launched; anything that started
+// after it is somebody else wearing the number.
+static BOOL Alive(pid_t pid, NSTimeInterval started) {
+    if (pid <= 0 || started <= 0) return NO;
+    struct kinfo_proc kp;
+    size_t len = sizeof kp;
+    int mib[4] = { CTL_KERN, KERN_PROC, KERN_PROC_PID, pid };
+    if (sysctl(mib, 4, &kp, &len, NULL, 0) != 0 || len == 0) return NO;
+    return kp.kp_proc.p_starttime.tv_sec <= started + 300;
+}
+
+static NSTimeInterval BootedAt(void) {
+    struct timeval boot;
+    size_t len = sizeof boot;
+    int mib[2] = { CTL_KERN, KERN_BOOTTIME };
+    if (sysctl(mib, 2, &boot, &len, NULL, 0) != 0) return 0;
+    return boot.tv_sec;
+}
+
+// Commands still running, by the directory they are running in. Matching on the
+// directory rather than on the project folder's name is the point: the name is
+// a mangling of the path that we would have to reproduce exactly, and the file
+// states the path itself.
+//
+// Nothing here is a light on its own — a session is a conversation, not a
+// shell — so this is only ever the extra sentence on a light that already
+// exists, and a command with no conversation to belong to is nobody's business.
+static NSDictionary<NSString *, NSArray *> *LiveShells(void) {
+    NSFileManager *fm = NSFileManager.defaultManager;
+    NSMutableDictionary *out = [NSMutableDictionary dictionary];
+    NSString *root = ShellsRoot();
+    NSTimeInterval boot = BootedAt();
+    NSData *fence = [@"\n---\n" dataUsingEncoding:NSUTF8StringEncoding];
+
+    for (NSString *project in [fm contentsOfDirectoryAtPath:root error:NULL]) {
+        NSString *dir = [[root stringByAppendingPathComponent:project]
+                         stringByAppendingPathComponent:@"terminals"];
+        for (NSString *name in [fm contentsOfDirectoryAtPath:dir error:NULL]) {
+            if (![name hasSuffix:@".txt"]) continue;
+            NSString *path = [dir stringByAppendingPathComponent:name];
+
+            // A file last written before this boot cannot belong to a process
+            // running after it. Most of these are months of dead commands, and
+            // this is what keeps a three-second poll from opening all of them.
+            NSDictionary *at = [fm attributesOfItemAtPath:path error:NULL];
+            if ([at[NSFileModificationDate] timeIntervalSince1970] < boot) continue;
+
+            // Only the block. The rest of the file is the command's entire
+            // output, which for a long run is megabytes of it.
+            NSFileHandle *fh = [NSFileHandle fileHandleForReadingAtPath:path];
+            NSData *head = [fh readDataOfLength:4096];
+            [fh closeFile];
+            NSRange end = [head rangeOfData:fence options:0
+                                      range:NSMakeRange(0, head.length)];
+            if (end.location == NSNotFound || end.location < 4) continue;
+            NSString *block = [[NSString alloc] initWithData:
+                               [head subdataWithRange:NSMakeRange(4, end.location - 4)]
+                               encoding:NSUTF8StringEncoding];
+            if (!block) continue;
+
+            // No command at all is the terminal you opened yourself, which the
+            // agent never ran and this was never about.
+            NSString *cmd = FrontMatter(block, @"command");
+            NSString *cwd = FrontMatter(block, @"cwd");
+            if (!cmd.length || !cwd.length || FrontMatter(block, @"status")) continue;
+            NSTimeInterval started = Stamp(FrontMatter(block, @"started_at"));
+            if (!Alive(FrontMatter(block, @"pid").intValue, started)) continue;
+
+            // Cursor titles these the way it titles a conversation, and its
+            // title beats sixty characters of a shell one-liner.
+            NSString *label = FrontMatter(block, @"title") ?: cmd;
+            NSString *key = cwd.stringByStandardizingPath;
+            NSMutableArray *shells = out[key] ?: (out[key] = [NSMutableArray array]);
+            [shells addObject:@{ @"label": OneLine(label), @"started": @(started) }];
+        }
+    }
+
+    for (NSMutableArray *shells in out.allValues)
+        [shells sortUsingComparator:^NSComparisonResult(NSDictionary *a, NSDictionary *b) {
+            return [b[@"started"] compare:a[@"started"]];   // newest first
+        }];
+    return out;
+}
+
 // One pass over that database: every conversation worth a light gets its record
 // rewritten, and every Cursor record that no longer has one is dropped. Called
 // on a timer, so it has to be the whole truth about Cursor each time rather than
@@ -215,18 +389,8 @@ static NSString *CursorState(NSDictionary *v) {
 static int CursorScan(NSString *dir) {
     NSString *path = CursorDB();
     if (![NSFileManager.defaultManager fileExistsAtPath:path]) return 0;
-
-    // Read-only, and said so in the URI, because Cursor is writing to this file
-    // the entire time we are reading it.
-    NSString *uri = [NSString stringWithFormat:@"file:%@?mode=ro",
-                     [path stringByAddingPercentEncodingWithAllowedCharacters:
-                      NSCharacterSet.URLPathAllowedCharacterSet]];
-    sqlite3 *db = NULL;
-    if (sqlite3_open_v2(uri.UTF8String, &db, SQLITE_OPEN_READONLY | SQLITE_OPEN_URI,
-                        NULL) != SQLITE_OK) {
-        if (db) sqlite3_close(db);
-        return 1;
-    }
+    sqlite3 *db = OpenReadOnly(path);
+    if (!db) return 1;
 
     // Subagent rows are a conversation's internal business, not a session of
     // yours, and anything untouched for half a day is not a light either.
@@ -242,6 +406,14 @@ static int CursorScan(NSString *dir) {
     NSTimeInterval now = [NSDate date].timeIntervalSince1970;
     sqlite3_bind_int64(st, 1, (sqlite3_int64)((now - 12 * 3600) * 1000));
 
+    // Cursor writes to this database the whole time it is open — the WAL is
+    // where that lands first — so its modification time is the last moment we
+    // can say Cursor was there at all. When Cursor quits, this stops moving and
+    // every light it owns ages out on the ordinary stale rule.
+    NSTimeInterval touched = MAX(FileTouched(path),
+                                 FileTouched([path stringByAppendingString:@"-wal"]));
+
+    NSDictionary *shells = LiveShells();
     NSMutableSet *live = [NSMutableSet set];
     while (sqlite3_step(st) == SQLITE_ROW) {
         const char *cid = (const char *)sqlite3_column_text(st, 0);
@@ -267,30 +439,37 @@ static int CursorScan(NSString *dir) {
         // Cursor titles its own conversations, which beats naming every light
         // after a directory two of them share.
         NSString *project = StringAt(v, @"name") ?: fsPath.lastPathComponent ?: NoProject();
+        // What a conversation still has running outranks what it last did:
+        // a session reads as finished while the run it started an hour ago is
+        // very much not, and that is the half you would want to be told.
+        NSArray *running = cwd.length ? shells[cwd.stringByStandardizingPath] : nil;
         NSString *detail = StringAt(v, @"subtitle") ?: @"";
+        if (running.count == 1)
+            detail = [NSString stringWithFormat:TLStr(@"running: %@"),
+                      running[0][@"label"]];
+        else if (running.count)
+            detail = [NSString stringWithFormat:TLStr(@"%lu running: %@"),
+                      (unsigned long)running.count, running[0][@"label"]];
         if (detail.length > 60) detail = [[detail substringToIndex:60]
                                           stringByAppendingString:@"…"];
 
-        // "When did we last hear from this session", which for a row means when
-        // it last said something new: Cursor stamps lastUpdatedAt as a turn
-        // begins, and rewrites the subtitle as tools run. A row that has gone
-        // quiet stops refreshing, and the light ages out on the app's ordinary
-        // stale rule. That matters, because unfinishedRunAt can be left set on a
-        // conversation abandoned mid-run — without this it would glow green for
-        // ever. On first sight the stamp is all we have, which is the honest
-        // answer for exactly those abandoned rows.
+        // "When did we last hear from this session" — the number the app ages a
+        // light out on. Not when the row last changed: a conversation can spend
+        // twenty minutes inside one long tool call without Cursor rewriting
+        // either its lastUpdatedAt or its subtitle, and treating that as silence
+        // puts out a light that is very much still running. What silence
+        // actually looks like is Cursor being gone, and its database says so —
+        // it is written constantly while the app is open. So the freshness of
+        // the database is the freshness of every row in it, and the row's own
+        // stamp is only the floor, for a conversation older than anything we
+        // have seen Cursor do since.
         NSTimeInterval stamp = sqlite3_column_int64(st, 2) / 1000.0;
         NSDictionary *prev = DecodeJSON([NSData dataWithContentsOfFile:file]);
-        NSString *pulse = [NSString stringWithFormat:@"%@|%@|%.0f", state, detail, stamp];
-        NSTimeInterval updated = stamp;
-        if ([prev[@"pulse"] isEqualToString:pulse]) updated = [prev[@"updated"] doubleValue];
-        else if (prev.count) updated = now;
-
         WriteRecord(dir, file, @{
             @"agent": @"cursor", @"session": session, @"state": state, @"event": @"",
             @"turn": [state isEqualToString:@"running"] ? @"active" : @"ended",
-            @"cwd": cwd, @"project": project, @"detail": detail, @"pulse": pulse,
-            @"updated": @(updated), @"since": @(SinceFor(prev, state, now, NO)),
+            @"cwd": cwd, @"project": project, @"detail": detail,
+            @"updated": @(MAX(stamp, touched)), @"since": @(SinceFor(prev, state, now, NO)),
         });
     }
     sqlite3_finalize(st);
@@ -306,6 +485,112 @@ static int CursorScan(NSString *dir) {
     return 0;
 }
 
+// What the window calls this session, when the agent keeps a name of its own.
+// That is what you are looking for in a row — four sessions in one repo are
+// four rows called "dpsk" otherwise, and the directory never told them apart.
+//
+// Claude Code writes the title you see in the sidebar — the one the desktop app
+// picks after the first turn, or the one you typed with /rename — into the
+// session's transcript as a `custom-title` line, and rewrites it there every
+// turn. Every hook names the transcript, so the title is one read of its tail
+// away. The tail, because a transcript runs to megabytes: the last such line is
+// normally within a few turns of the end, and a record that already carries a
+// title only needs to notice a change. The first hook of a session we have no
+// record of — a resume — reads back as far as it has to.
+static NSString *JSONStringAfter(NSData *d, NSUInteger from, NSString *key) {
+    const uint8_t *p = d.bytes;
+    NSUInteger end = from;
+    while (end < d.length && p[end] != '\n') end++;   // stay on this line
+    NSData *k = [[NSString stringWithFormat:@"\"%@\":\"", key]
+                 dataUsingEncoding:NSUTF8StringEncoding];
+    NSRange r = [d rangeOfData:k options:0 range:NSMakeRange(from, end - from)];
+    if (r.location == NSNotFound) return nil;
+    NSUInteger start = NSMaxRange(r), i = start;
+    for (; i < end && p[i] != '"'; i++) if (p[i] == '\\') i++;
+    if (i >= end) return nil;
+    NSMutableData *frag = [[@"\"" dataUsingEncoding:NSUTF8StringEncoding] mutableCopy];
+    [frag appendData:[d subdataWithRange:NSMakeRange(start, i - start)]];
+    [frag appendData:[@"\"" dataUsingEncoding:NSUTF8StringEncoding]];
+    id s = [NSJSONSerialization JSONObjectWithData:frag
+                                           options:NSJSONReadingFragmentsAllowed error:NULL];
+    return ([s isKindOfClass:NSString.class] && [s length]) ? s : nil;
+}
+
+static NSString *TranscriptTitle(NSString *path, BOOL thorough) {
+    if (!path.length) return nil;
+    NSFileHandle *fh = [NSFileHandle fileHandleForReadingAtPath:path];
+    if (!fh) return nil;
+    NSData *needle = [@"\"type\":\"custom-title\"" dataUsingEncoding:NSUTF8StringEncoding];
+    const unsigned long long chunk = 256 * 1024;
+    unsigned long long size = [fh seekToEndOfFile];
+    unsigned long long limit = thorough ? size : MIN(size, chunk), done = 0;
+    // The head of the previous piece rides along, so a line cut by the chunk
+    // boundary is read whole.
+    NSData *carry = [NSData data];
+    NSString *title = nil;
+    while (done < limit && !title) {
+        unsigned long long n = MIN(chunk, limit - done);
+        [fh seekToFileOffset:size - done - n];
+        NSMutableData *d = [[fh readDataOfLength:(NSUInteger)n] mutableCopy];
+        [d appendData:carry];
+        done += n;
+        NSRange hit = [d rangeOfData:needle options:NSDataSearchBackwards
+                               range:NSMakeRange(0, d.length)];
+        if (hit.location != NSNotFound) title = JSONStringAfter(d, hit.location, @"customTitle");
+        carry = [d subdataWithRange:NSMakeRange(0, MIN((NSUInteger)4096, d.length))];
+    }
+    [fh closeFile];
+    return title;
+}
+
+// The Codex app names a thread the way the desktop app titles a session, and
+// keeps it in its own state database, keyed by the thread id its notify payload
+// carries. One indexed lookup, nothing to scan. The schema version is part of
+// the file name, so the newest file there is the live one.
+static NSString *CodexDB(void) {
+    NSString *override = NSProcessInfo.processInfo.environment[@"TL_CODEX_DB"];
+    if (override.length) return override;
+    NSString *dir = [NSHomeDirectory() stringByAppendingPathComponent:@".codex"];
+    NSString *best = nil;
+    for (NSString *f in [NSFileManager.defaultManager contentsOfDirectoryAtPath:dir error:NULL])
+        if ([f hasPrefix:@"state_"] && [f hasSuffix:@".sqlite"] &&
+            (!best || [f compare:best options:NSNumericSearch] == NSOrderedDescending))
+            best = f;
+    return best ? [dir stringByAppendingPathComponent:best] : nil;
+}
+
+static NSString *CodexThreadName(NSString *thread) {
+    if (!thread.length) return nil;
+    NSString *path = CodexDB();
+    sqlite3 *db = path ? OpenReadOnly(path) : NULL;
+    if (!db) return nil;
+    // `name` is the title the app shows; `title` is the opening message, which
+    // is what the app falls back to as well.
+    sqlite3_stmt *st = NULL;
+    NSString *out = nil;
+    if (sqlite3_prepare_v2(db, "SELECT name, title FROM threads WHERE id = ?", -1,
+                           &st, NULL) == SQLITE_OK) {
+        sqlite3_bind_text(st, 1, thread.UTF8String, -1, SQLITE_TRANSIENT);
+        if (sqlite3_step(st) == SQLITE_ROW) {
+            const char *name = (const char *)sqlite3_column_text(st, 0);
+            const char *title = (const char *)sqlite3_column_text(st, 1);
+            if (name && *name) out = @(name);
+            else if (title && *title) {
+                NSString *first = [[@(title) componentsSeparatedByCharactersInSet:
+                                    NSCharacterSet.newlineCharacterSet] firstObject];
+                first = [first stringByTrimmingCharactersInSet:
+                         NSCharacterSet.whitespaceCharacterSet];
+                if (first.length > 40) first = [[first substringToIndex:40]
+                                                stringByAppendingString:@"…"];
+                out = first.length ? first : nil;
+            }
+        }
+        sqlite3_finalize(st);
+    }
+    sqlite3_close(db);
+    return out;
+}
+
 int main(int argc, const char *argv[]) { @autoreleasepool {
     NSArray *all = [[NSProcessInfo processInfo].arguments subarrayWithRange:
                     NSMakeRange(1, [NSProcessInfo processInfo].arguments.count - 1)];
@@ -316,6 +601,7 @@ int main(int argc, const char *argv[]) { @autoreleasepool {
 
     if ([cmd isEqualToString:@"dir"]) { printf("%s\n", dir.UTF8String); return 0; }
     if ([cmd isEqualToString:@"cursor"]) return CursorScan(dir);
+    if ([cmd isEqualToString:@"serve"]) return ServeCommand(opt);
 
     if ([cmd isEqualToString:@"log"]) {
         NSString *path = [[dir stringByDeletingLastPathComponent]
@@ -342,7 +628,7 @@ int main(int argc, const char *argv[]) { @autoreleasepool {
             printf("%-9s %-8s %s\n",
                    [(r[@"state"] ?: @"?") UTF8String],
                    [(r[@"agent"] ?: @"?") UTF8String],
-                   [(alias ?: r[@"project"] ?: @"?") UTF8String]);
+                   [(alias ?: DefaultName(r)) UTF8String]);
         }
         return 0;
     }
@@ -359,7 +645,10 @@ int main(int argc, const char *argv[]) { @autoreleasepool {
     // do, and two writers on one record would only fight over the clock.
     if ([payload[@"cursor_version"] isKindOfClass:NSString.class]) return 0;
 
-    NSString *session = opt[@"session"] ?: payload[@"session_id"]
+    // Codex's notify has no session_id; it names the thread instead, which is
+    // the same thing — one light per conversation, not per directory.
+    NSString *session = opt[@"session"] ?: StringAt(payload, @"session_id")
+                        ?: StringAt(payload, @"thread-id") ?: StringAt(payload, @"thread_id")
                         ?: NSProcessInfo.processInfo.environment[@"TL_SESSION"]
                         ?: [NSString stringWithFormat:@"%@-%@", cwd.lastPathComponent, ShortHash(cwd)];
 
@@ -391,6 +680,10 @@ int main(int argc, const char *argv[]) { @autoreleasepool {
 
     NSString *state = opt[@"state"] ?: StateForEvent(event);
     if ([event isEqualToString:@"PostToolUse"] && ToolErrored(payload)) state = @"error";
+    // A question is a red light the moment it is asked; your answer is the
+    // PostToolUse that turns it green again.
+    BOOL asking = [event isEqualToString:@"PreToolUse"] && AsksYou(payload[@"tool_name"]);
+    if (asking) state = @"waiting";
 
     // A subagent finishing after the turn already ended is a background agent
     // wrapping up — a finish, not activity. Calling it "running" is what leaves
@@ -428,12 +721,25 @@ int main(int argc, const char *argv[]) { @autoreleasepool {
     // Detail line for the dropdown: whatever this event says about right now.
     NSString *detail = payload[@"tool_name"] ?: @"";
     if ([payload[@"message"] isKindOfClass:NSString.class]) detail = payload[@"message"];
+    if (asking && Asked(payload)) detail = Asked(payload);
     if (detail.length > 60) detail = [[detail substringToIndex:60] stringByAppendingString:@"…"];
+
+    // The window's own name, read on every hook: the desktop app only titles a
+    // session a turn in, and you can rename it at any time. A hook that finds
+    // none keeps what the record had — a tail with no title line in it is the
+    // usual case, not a rename to nothing. An empty string, once written, means
+    // "looked, found nothing", so a titleless session is not re-read in full
+    // on every hook.
+    NSString *was = [prev[@"title"] isKindOfClass:NSString.class] ? prev[@"title"] : nil;
+    NSString *title = [agent isEqualToString:@"codex"]
+        ? CodexThreadName(StringAt(payload, @"thread-id") ?: StringAt(payload, @"thread_id"))
+        : TranscriptTitle(StringAt(payload, @"transcript_path"), was == nil);
+    if (!title) title = was ?: @"";
 
     NSDictionary *record = @{
         @"agent": agent, @"session": session, @"state": state, @"event": event,
         @"turn": turn,
-        @"cwd": cwd, @"project": project, @"detail": detail,
+        @"cwd": cwd, @"project": project, @"title": title, @"detail": detail,
         @"updated": @(now), @"since": @(since),
     };
     AppendLog([NSString stringWithFormat:@"%@ %@ %@ -> %@",

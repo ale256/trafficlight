@@ -12,39 +12,16 @@
 
 #import <AppKit/AppKit.h>
 #import "hud.h"
+#import "pad.h"
+#import "ring.h"
+#import "session.h"
 #import "strings.h"
 
 static const NSTimeInterval kBlinkFor    = 6;        // a fresh finish blinks this long, then holds
-static const NSTimeInterval kStaleAfter  = 900;      // "running" but silent this long = dead
 static const NSTimeInterval kPruneAfter  = 12 * 3600;// delete the file outright
+static const NSTimeInterval kRingFlashFor = 3;       // the ring's flash for a fresh finish
+static const NSTimeInterval kPickFor     = 5;        // how long a light picked with the knob stays picked
 static const NSUInteger     kMaxDots     = 8;        // beyond this, collapse into +N
-
-static NSString *StateDir(void) {
-    // TL_DIR exists so the tests can run against a scratch directory —
-    // NSHomeDirectory() ignores $HOME, so there's no other way to redirect it.
-    NSString *override = NSProcessInfo.processInfo.environment[@"TL_DIR"];
-    if (override.length) return override;
-    return [NSHomeDirectory() stringByAppendingPathComponent:@".trafficlight/sessions"];
-}
-
-// The name you give a light lives outside its state file: `tl` rewrites that
-// file on every hook, so anything stored in it would be gone within the second.
-// This sidecar maps state-file basename -> your name for it, and only this
-// process ever writes it.
-static NSString *AliasFile(void) {
-    return [[StateDir() stringByDeletingLastPathComponent]
-            stringByAppendingPathComponent:@"names.json"];
-}
-
-static NSDictionary *Aliases(void) {
-    NSData *d = [NSData dataWithContentsOfFile:AliasFile()];
-    id obj = d ? [NSJSONSerialization JSONObjectWithData:d options:0 error:NULL] : nil;
-    return [obj isKindOfClass:NSDictionary.class] ? obj : @{};
-}
-
-static NSString *AliasKey(NSString *path) {
-    return [path.lastPathComponent stringByDeletingPathExtension];
-}
 
 // An empty name means "back to the directory name".
 static void SetAlias(NSString *key, NSString *name) {
@@ -52,14 +29,7 @@ static void SetAlias(NSString *key, NSString *name) {
     NSMutableDictionary *m = [Aliases() mutableCopy];
     if (name.length) m[key] = name; else [m removeObjectForKey:key];
     NSData *out = [NSJSONSerialization dataWithJSONObject:m options:0 error:NULL];
-    [out writeToFile:AliasFile() options:NSDataWritingAtomic error:NULL];
-}
-
-// What a row calls this session: the name you gave it, else the directory.
-// Shared with the HUD.
-NSString *DisplayName(NSDictionary *s) {
-    NSString *name = s[@"name"];
-    return name.length ? name : (s[@"project"] ?: @"?");
+    [out writeToFile:NamesFile() options:NSDataWritingAtomic error:NULL];
 }
 
 static NSString *Glyph(NSString *state) {
@@ -68,16 +38,6 @@ static NSString *Glyph(NSString *state) {
     if ([state isEqualToString:@"done"])    return @"🟡";
     if ([state isEqualToString:@"running"]) return @"🟢";
     return @"⚪";
-}
-
-// Sort order = how badly the state wants your attention.
-NSInteger Rank(NSString *state) {
-    if ([state isEqualToString:@"waiting"]) return 0;
-    if ([state isEqualToString:@"error"])   return 1;
-    if ([state isEqualToString:@"done"])    return 2;
-    if ([state isEqualToString:@"running"]) return 3;
-    if ([state isEqualToString:@"idle"])    return 4;
-    return 5;
 }
 
 // Shared with the HUD.
@@ -91,91 +51,145 @@ NSString *Label(NSString *state) {
     return state;
 }
 
-// What the light actually shows, after time-based decay of the recorded state.
-// A finish does not decay: yellow stays yellow until you go back to that
-// session. Only an actual Notification — a permission prompt, an idle nag —
-// turns a light red, because only then is the agent genuinely blocked on you.
-NSString *Effective(NSString *raw, NSTimeInterval age) {
-    if ([raw isEqualToString:@"running"] && age > kStaleAfter) return @"stale";
-    return raw;
-}
-
 NSString *HumanAge(NSTimeInterval s) {
     if (s < 60) return [NSString stringWithFormat:@"%ds", (int)s];
     if (s < 3600) return [NSString stringWithFormat:@"%dm", (int)(s / 60)];
     return [NSString stringWithFormat:@"%.1fh", s / 3600];
 }
 
+// Every light, minus the ones that have been dead long enough to forget. This
+// is the only process that deletes state files, so the prune lives here rather
+// than in the shared reader — a wedged agent must not be able to lose a record
+// just because something looked at it.
 static NSArray<NSDictionary *> *LoadSessions(void) {
     NSFileManager *fm = NSFileManager.defaultManager;
-    NSString *dir = StateDir();
-    NSMutableArray *out = [NSMutableArray array];
-    NSTimeInterval now = [NSDate date].timeIntervalSince1970;
-    NSDictionary *names = Aliases();
-
-    for (NSString *name in [fm contentsOfDirectoryAtPath:dir error:NULL]) {
-        if (![name hasSuffix:@".json"]) continue;
-        NSString *path = [dir stringByAppendingPathComponent:name];
-        NSData *d = [NSData dataWithContentsOfFile:path];
-        if (!d) continue;
-        NSDictionary *r = [NSJSONSerialization JSONObjectWithData:d options:0 error:NULL];
-        if (![r isKindOfClass:NSDictionary.class]) continue;
-
-        NSTimeInterval age = now - [r[@"updated"] doubleValue];
-        if (age > kPruneAfter) {
+    NSMutableArray *live = [NSMutableArray array];
+    for (NSDictionary *s in ReadSessions()) {
+        if ([s[@"age"] doubleValue] > kPruneAfter) {
             // The session is gone for good, so its name goes with it. Dismissing
             // a light does not: that one can come back on its next hook, and it
             // should come back under the name you gave it.
-            [fm removeItemAtPath:path error:NULL];
-            SetAlias(AliasKey(path), nil);
+            [fm removeItemAtPath:s[@"path"] error:NULL];
+            SetAlias(AliasKey(s[@"path"]), nil);
             continue;
         }
-
-        // age  = silence, drives the stale rule and pruning.
-        // held = how long the light has meant what it means, which is what the
-        //        row shows. Files written before `since` existed fall back.
-        NSTimeInterval since = [r[@"since"] doubleValue];
-        NSMutableDictionary *m = [r mutableCopy];
-        m[@"path"] = path;
-        m[@"age"] = @(age);
-        m[@"held"] = @(since > 0 ? now - since : age);
-        m[@"effective"] = Effective(r[@"state"] ?: @"idle", age);
-        NSString *alias = names[AliasKey(path)];
-        if ([alias isKindOfClass:NSString.class] && alias.length) m[@"name"] = alias;
-        [out addObject:m];
+        [live addObject:s];
     }
+    return live;   // ReadSessions already sorted them by urgency.
+}
 
-    return [out sortedArrayUsingComparator:^NSComparisonResult(NSDictionary *a, NSDictionary *b) {
-        NSInteger ra = Rank(a[@"effective"]), rb = Rank(b[@"effective"]);
-        if (ra != rb) return ra < rb ? NSOrderedAscending : NSOrderedDescending;
-        return [a[@"held"] doubleValue] < [b[@"held"] doubleValue] ? NSOrderedAscending : NSOrderedDescending;
-    }];
+// Only sessions doing something get a dot. Idle and stale ones would be a
+// meaningless row of white dots; they stay listed in the dropdown instead.
+static NSArray<NSDictionary *> *BusySessions(NSArray<NSDictionary *> *sessions) {
+    NSMutableArray *busy = [NSMutableArray array];
+    for (NSDictionary *s in sessions)
+        if (s[@"effective"] && Rank(s[@"effective"]) <= Rank(@"running")) [busy addObject:s];
+    return busy;
 }
 
 // The whole menu bar string, given the sessions and the blink phase. Pure, so
 // title_test.m can exercise it without a window server.
 NSString *BarTitle(NSArray<NSDictionary *> *sessions, BOOL flashOn) {
-    // Only sessions doing something get a dot. Idle and stale ones would be a
-    // meaningless row of white dots; they stay listed in the dropdown instead.
+    NSArray<NSDictionary *> *busy = BusySessions(sessions);
+
+    // Which of them fit. Urgency order, until the row is full — except that
+    // every agent gets its most urgent light in first, so no one agent can push
+    // another out of the row entirely. Without that, five Claude sessions
+    // restarting every few seconds take the whole row: they keep sorting to the
+    // front of "running", and the Cursor conversation that has been going
+    // steadily for ten minutes ends up inside the +N. That is exactly backwards
+    // — the row is meant to be the shape of what is happening, and one agent's
+    // churn is not it.
+    NSMutableIndexSet *fit = [NSMutableIndexSet indexSet];
+    NSMutableSet *spoken = [NSMutableSet set];
+    for (NSUInteger i = 0; i < busy.count && fit.count < kMaxDots; i++) {
+        NSString *agent = busy[i][@"agent"] ?: @"";
+        if ([spoken containsObject:agent]) continue;
+        [spoken addObject:agent];
+        [fit addIndex:i];
+    }
+    for (NSUInteger i = 0; i < busy.count && fit.count < kMaxDots; i++) [fit addIndex:i];
+
     NSMutableString *dots = [NSMutableString string];
-    NSUInteger shown = 0, active = 0;
-    for (NSDictionary *s in sessions) {
+    [fit enumerateIndexesUsingBlock:^(NSUInteger i, BOOL *stop) {
+        NSDictionary *s = busy[i];
         NSString *st = s[@"effective"];
-        if (!([st isEqualToString:@"waiting"] || [st isEqualToString:@"error"] ||
-              [st isEqualToString:@"done"] || [st isEqualToString:@"running"])) continue;
-        active++;
-        if (shown >= kMaxDots) continue;
         // A fresh finish blinks, so it catches your eye in peripheral vision;
         // after a few seconds it settles into a steady yellow you can ignore
         // until you're ready.
         BOOL blinkOff = [st isEqualToString:@"done"] && !flashOn &&
                         [s[@"held"] doubleValue] < kBlinkFor;
         [dots appendString:blinkOff ? @"⚪" : Glyph(st)];
-        shown++;
-    }
-    if (active > shown) [dots appendFormat:@"+%lu", (unsigned long)(active - shown)];
+        if (s[@"slot"]) [dots appendFormat:@"%@ ", s[@"slot"]];   // the key that opens it
+    }];
+    if (busy.count > fit.count)
+        [dots appendFormat:@"+%lu", (unsigned long)(busy.count - fit.count)];
     if (dots.length == 0) [dots appendString:sessions.count ? @"⚪" : @"○"];
     return dots;
+}
+
+// What a single light has to say for all of them: the most urgent session, with
+// the same blink its dot has. White when nothing is busy.
+NSString *RingState(NSArray<NSDictionary *> *sessions, BOOL flashOn) {
+    NSDictionary *top = sessions.firstObject;   // sorted by urgency, freshest first
+    NSString *st = top[@"effective"];
+    if (!st || Rank(st) > Rank(@"running")) return RingIdle;
+    BOOL blinkOff = [st isEqualToString:@"done"] && !flashOn &&
+                    [top[@"held"] doubleValue] < kBlinkFor;
+    return blinkOff ? RingDark : st;
+}
+
+// Turning the knob steps through the busy lights, in the order of their dots and
+// round again. It starts from the most urgent, because that is the one the ring
+// is already showing.
+NSString *NextPick(NSArray<NSDictionary *> *sessions, NSString *picked, NSInteger step) {
+    NSArray<NSDictionary *> *busy = BusySessions(sessions);
+    if (!busy.count) return nil;
+    NSUInteger at = picked ? [[busy valueForKey:@"id"] indexOfObject:picked] : 0;
+    if (at == NSNotFound) at = 0;
+    NSInteger n = (NSInteger)busy.count;
+    return busy[(NSUInteger)((((NSInteger)at + step) % n + n) % n)][@"id"];
+}
+
+// A colour alone cannot say which of three greens you are on, so the menu bar
+// names it. Empty once the light you picked is gone.
+NSString *PickLabel(NSArray<NSDictionary *> *sessions, NSString *picked) {
+    NSArray<NSDictionary *> *busy = BusySessions(sessions);
+    NSUInteger at = picked ? [[busy valueForKey:@"id"] indexOfObject:picked] : NSNotFound;
+    if (at == NSNotFound) return @"";
+    NSString *name = DisplayName(busy[at]);
+    if (name.length > 20) {
+        NSRange keep = [name rangeOfComposedCharacterSequencesForRange:NSMakeRange(0, 19)];
+        name = [[name substringWithRange:keep] stringByAppendingString:@"…"];
+    }
+    return [NSString stringWithFormat:@"  %@ %lu/%lu", name,
+            (unsigned long)at + 1, (unsigned long)busy.count];
+}
+
+// What the ring shows, four times a second. It takes the busy sessions in turn,
+// a second each, in the order of their dots, dark for the last quarter of each so
+// two greens in a row read as two. A fresh finish interrupts: the ring flashes
+// white for three seconds, then the finish takes its turn in yellow like the rest. A light you turned the knob to
+// holds the ring, and with nothing busy it is white.
+static BOOL FreshFinish(NSDictionary *s) {
+    return [s[@"effective"] isEqualToString:@"done"] && [s[@"held"] doubleValue] < kRingFlashFor;
+}
+
+// Which session that is. Enter opens it, so the key always means what you see.
+NSDictionary *RingSession(NSArray<NSDictionary *> *sessions, NSString *picked, NSUInteger quarter) {
+    for (NSDictionary *s in sessions) if (picked && [s[@"id"] isEqual:picked]) return s;
+    NSArray<NSDictionary *> *busy = BusySessions(sessions);
+    for (NSDictionary *s in busy) if (FreshFinish(s)) return s;
+    return busy.count ? busy[quarter / 4 % busy.count] : nil;
+}
+
+NSString *RingNow(NSArray<NSDictionary *> *sessions, NSString *picked, NSUInteger quarter) {
+    NSDictionary *s = RingSession(sessions, picked, quarter);
+    if (!s) return RingIdle;
+    if (picked && [s[@"id"] isEqual:picked]) return RingState(@[s], quarter / 2 % 2 == 0);
+    if (FreshFinish(s)) return quarter % 2 ? RingDark : RingIdle;
+    if (BusySessions(sessions).count > 1 && quarter % 4 == 3) return RingDark;
+    return s[@"effective"];
 }
 
 // Ask for a new name for one light. Called from both right-click menus.
@@ -208,7 +222,14 @@ void PromptRename(NSString *path, NSString *defaultName, NSString *currentName) 
 @property (nonatomic, strong) NSStatusItem *item;
 @property (nonatomic, strong) NSArray<NSDictionary *> *sessions;
 @property (nonatomic, strong) HUD *hud;
+@property (nonatomic, strong) Ring *ring;
+@property (nonatomic, strong) Pad *pad;
 @property (nonatomic) BOOL flashOn;
+@property (nonatomic, copy) NSString *picked;   // the light the knob is on, by id
+@property (nonatomic, strong) NSDate *pickedAt;
+@property (nonatomic, strong) NSTimer *quarters;   // the ring's clock
+@property (nonatomic) NSUInteger quarter;
+@property (nonatomic) BOOL dipping;   // the ring is dark for a moment after a turn of the knob
 @end
 
 @implementation Controller
@@ -222,7 +243,18 @@ void PromptRename(NSString *path, NSString *defaultName, NSString *currentName) 
     self.item.button.font = [NSFont systemFontOfSize:11];
     self.hud = [[HUD alloc] init];
     self.hud.menuTarget = self;
+    self.ring = [[Ring alloc] init];
+    __weak Controller *weak = self;
+    self.ring.onTurn = ^(NSInteger step) { [weak turn:step]; };
+    self.pad = [[Pad alloc] init];
+    self.pad.onModeChange = ^{ [weak tick]; };
+    self.pad.onKey = ^(NSString *key) { [weak padKey:key]; };
+    [NSNotificationCenter.defaultCenter addObserver:self selector:@selector(willQuit)
+                                               name:NSApplicationWillTerminateNotification object:nil];
     [self tick];
+    self.quarters = [NSTimer timerWithTimeInterval:0.25 target:self selector:@selector(nextQuarter)
+                                          userInfo:nil repeats:YES];
+    [NSRunLoop.mainRunLoop addTimer:self.quarters forMode:NSRunLoopCommonModes];
     [NSTimer scheduledTimerWithTimeInterval:0.5 target:self
                                    selector:@selector(tick) userInfo:nil repeats:YES];
     return self;
@@ -247,16 +279,93 @@ void PromptRename(NSString *path, NSString *defaultName, NSString *currentName) 
     [task launchAndReturnError:NULL];
 }
 
+// LoadSessions, plus the number each light answers to while the pad is ours. The
+// numbers are kept up in number mode too, so switching back finds them unmoved.
+- (NSArray<NSDictionary *> *)numberedSessions {
+    NSArray<NSDictionary *> *sessions = LoadSessions();
+    if (!self.pad.enabled) return sessions;
+    NSUserDefaults *d = NSUserDefaults.standardUserDefaults;
+    NSDictionary *old = [d dictionaryForKey:@"padSlots"], *slots = AssignSlots(old, sessions);
+    if (![slots isEqual:old]) [d setObject:slots forKey:@"padSlots"];
+    // "key" is for the panel, which always says which digit opens a row; "slot"
+    // only while the digits do open rows, for the menu bar and the keys themselves.
+    NSMutableArray *out = [NSMutableArray array];
+    for (NSDictionary *s in sessions) {
+        NSMutableDictionary *m = [s mutableCopy];
+        m[@"key"] = slots[s[@"id"]];
+        if (self.pad.active) m[@"slot"] = slots[s[@"id"]];
+        [out addObject:m];
+    }
+    return out;
+}
+
 - (void)tick {
     [self pollCursor];
     self.flashOn = !self.flashOn;
-    self.sessions = LoadSessions();
-    self.item.button.title = BarTitle(self.sessions, self.flashOn);
+    self.sessions = [self numberedSessions];
+    [self.ring showPadMode:self.pad.active];
+    if (-self.pickedAt.timeIntervalSinceNow > kPickFor) self.picked = nil;
     [self.hud updateWithSessions:self.sessions flashOn:self.flashOn];
+    [self showLights];
+}
+
+- (void)showLights {
+    self.item.button.title = [NSString stringWithFormat:@"%@%@%@", self.pad.active ? @"⌨ " : @"",
+                              BarTitle(self.sessions, self.flashOn),
+                              PickLabel(self.sessions, self.picked)];
+    [self showRing];
+}
+
+- (void)nextQuarter {
+    self.quarter++;
+    [self showRing];
+}
+
+// The ring, and the panel's row for whatever it is showing.
+- (void)showRing {
+    BOOL ringOn = self.ring.connected && self.ring.hasRing && self.ring.enabled;
+    self.hud.litID = ringOn ? RingSession(self.sessions, self.picked, self.quarter)[@"id"] : nil;
+    if (!self.dipping) [self.ring show:RingNow(self.sessions, self.picked, self.quarter)];
+}
+
+// One click of the knob. The ring dips dark first: going from one green light to
+// the next would otherwise look like nothing happened.
+- (void)turn:(NSInteger)step {
+    self.picked = NextPick(self.sessions, self.picked, step);
+    self.pickedAt = [NSDate date];
+    [self showLights];
+    if (!self.picked) return;
+    self.dipping = YES;
+    [self.ring show:RingDark];
+    dispatch_after(dispatch_time(DISPATCH_TIME_NOW, 100 * NSEC_PER_MSEC),
+                   dispatch_get_main_queue(), ^{ self.dipping = NO; [self showLights]; });
+}
+
+// Enter opens what the ring is showing right now; 0 always opens the most
+// urgent one.
+- (void)padKey:(NSString *)key {
+    if ([key isEqualToString:@"/"]) { OpenApp(@"claude"); return; }
+    if ([key isEqualToString:@"*"]) { OpenApp(@"codex");  return; }
+    if ([key isEqualToString:@"-"]) { OpenApp(@"cursor"); return; }
+    if ([key isEqualToString:@"+"]) { NewClaudeSession(); return; }
+
+    NSDictionary *target = nil;
+    if (key.integerValue > 0) {
+        for (NSDictionary *s in self.sessions)
+            if ([s[@"slot"] integerValue] == key.integerValue) target = s;
+    } else {
+        target = [key isEqualToString:@"enter"] ? RingSession(self.sessions, self.picked, self.quarter)
+                                                : BusySessions(self.sessions).firstObject;
+    }
+    if (!target) { NSBeep(); return; }
+    self.picked = target[@"id"];
+    self.pickedAt = [NSDate date];
+    [self showLights];
+    OpenSession(target);
 }
 
 - (void)menuNeedsUpdate:(NSMenu *)menu {
-    self.sessions = LoadSessions();
+    self.sessions = [self numberedSessions];
     [menu removeAllItems];
 
     if (self.sessions.count == 0) {
@@ -264,8 +373,9 @@ void PromptRename(NSString *path, NSString *defaultName, NSString *currentName) 
     }
     for (NSDictionary *s in self.sessions) {
         NSString *detail = [s[@"detail"] length] ? [@" · " stringByAppendingString:s[@"detail"]] : @"";
-        NSString *title = [NSString stringWithFormat:@"%@ %@ — %@ %@  [%@]%@",
-                           Glyph(s[@"effective"]), DisplayName(s),
+        NSString *number = s[@"slot"] ? [NSString stringWithFormat:@"%@ · ", s[@"slot"]] : @"";
+        NSString *title = [NSString stringWithFormat:@"%@ %@%@ — %@ %@  [%@]%@",
+                           Glyph(s[@"effective"]), number, DisplayName(s),
                            Label(s[@"effective"]), HumanAge([s[@"held"] doubleValue]),
                            s[@"agent"] ?: @"?", detail];
         NSMenuItem *mi = [[NSMenuItem alloc] initWithTitle:title
@@ -326,6 +436,33 @@ void PromptRename(NSString *path, NSString *defaultName, NSString *currentName) 
     auto_.state = self.hud.hideWhenEmpty ? NSControlStateValueOn : NSControlStateValueOff;
     auto_.enabled = self.hud.visible;
     [menu addItem:auto_];
+    NSMenuItem *pad = [[NSMenuItem alloc] initWithTitle:TLStr(@"Number pad opens sessions (Num switches)")
+                                                 action:@selector(togglePad) keyEquivalent:@""];
+    pad.target = self;
+    pad.state = self.pad.enabled ? NSControlStateValueOn : NSControlStateValueOff;
+    [menu addItem:pad];
+    if (self.ring.connected) {
+        NSMenuItem *which = [[NSMenuItem alloc] initWithTitle:
+            [NSString stringWithFormat:TLStr(@"Keyboard: %@"), self.ring.keyboardName]
+            action:NULL keyEquivalent:@""];
+        which.enabled = NO;
+        [menu addItem:which];
+    }
+    if (self.ring.connected && self.ring.hasRing) {
+        NSMenuItem *ring = [[NSMenuItem alloc] initWithTitle:TLStr(@"Keyboard light ring")
+                                                      action:@selector(toggleRing) keyEquivalent:@""];
+        ring.target = self;
+        ring.state = self.ring.enabled ? NSControlStateValueOn : NSControlStateValueOff;
+        [menu addItem:ring];
+        if (self.ring.hasKnob) {
+        NSMenuItem *knob = [[NSMenuItem alloc] initWithTitle:TLStr(@"　Knob switches lights")
+                                                      action:@selector(toggleKnob) keyEquivalent:@""];
+        knob.target = self;
+        knob.state = self.ring.knobEnabled ? NSControlStateValueOn : NSControlStateValueOff;
+        knob.enabled = self.ring.enabled;
+        [menu addItem:knob];
+        }
+    }
 
     [menu addItem:NSMenuItem.separatorItem];
     NSMenuItem *clear = [[NSMenuItem alloc] initWithTitle:TLStr(@"Dismiss every light")
@@ -353,6 +490,18 @@ void PromptRename(NSString *path, NSString *defaultName, NSString *currentName) 
     [self tick];
 }
 
+- (void)toggleRing {
+    self.ring.enabled = !self.ring.enabled;
+    [self tick];
+}
+
+- (void)togglePad { self.pad.enabled = !self.pad.enabled; }   // onModeChange redraws
+
+- (void)toggleKnob {
+    self.ring.knobEnabled = !self.ring.knobEnabled;
+    [self tick];
+}
+
 // Dismiss one light. A live session lights up again on its next hook, so this
 // clears the ones that have nothing more to say, not the ones still working.
 - (void)clearOne:(NSMenuItem *)sender {
@@ -363,7 +512,7 @@ void PromptRename(NSString *path, NSString *defaultName, NSString *currentName) 
 
 - (void)renameOne:(NSMenuItem *)sender {
     NSDictionary *s = sender.representedObject;
-    PromptRename(s[@"path"], s[@"project"], s[@"name"]);
+    PromptRename(s[@"path"], DefaultName(s), s[@"name"]);
     [self tick];
 }
 
@@ -375,6 +524,8 @@ void PromptRename(NSString *path, NSString *defaultName, NSString *currentName) 
 
 - (void)quit { [NSApp terminate:nil]; }
 
+- (void)willQuit { [self.ring handBack]; }
+
 @end
 
 int main(int argc, const char *argv[]) { @autoreleasepool {
@@ -384,6 +535,13 @@ int main(int argc, const char *argv[]) { @autoreleasepool {
     [app setActivationPolicy:NSApplicationActivationPolicyAccessory];  // menu bar only, no Dock icon
     Controller *c = [[Controller alloc] init];
     (void)c;
+    // launchd and the installer stop us with SIGTERM, which would otherwise skip
+    // the clean exit and leave the keyboard wearing our colour.
+    signal(SIGTERM, SIG_IGN);
+    dispatch_source_t term = dispatch_source_create(DISPATCH_SOURCE_TYPE_SIGNAL, SIGTERM, 0,
+                                                    dispatch_get_main_queue());
+    dispatch_source_set_event_handler(term, ^{ [NSApp terminate:nil]; });
+    dispatch_resume(term);
     [app run];
     return 0;
 }}
