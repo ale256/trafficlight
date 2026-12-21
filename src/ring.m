@@ -141,6 +141,27 @@ NSArray<NSData *> *KnobReports(NSArray<NSNumber *> *keys, BOOL ours) {
     return out;
 }
 
+// Only change the ATM 98 base layers. Fn already has its own page keys.
+NSArray<NSData *> *PageReports(NSArray<NSNumber *> *keys, BOOL pages) {
+    const uint8_t volume[] = { kVolumeDown, kVolumeUp };
+    const uint8_t page[] = { 0x4B, 0x4E }; // Page Up, Page Down
+    NSMutableArray *out = [NSMutableArray array];
+    for (NSUInteger i = 0; i < keys.count; i++) {
+        if ((i / 2) % 2) continue;
+        uint8_t dir = i % 2;
+        // A previous build can leave a complete F18/F19 or F16/F17 pair
+        // in the keyboard. Migrate only matching pairs on the base layers.
+        NSUInteger first = i - dir;
+        int left = keys[first].intValue;
+        BOOL legacy = pages && first + 1 < keys.count && (left == 0x6D || left == kF16)
+                      && keys[first + 1].intValue == left + 1;
+        if (!legacy && keys[i].intValue != (pages ? volume[dir] : page[dir])) continue;
+        uint8_t r[kReportSize] = { kSetKnob, i / 2, 0, dir, 0, pages ? page[dir] : volume[dir] };
+        [out addObject:[NSData dataWithBytes:r length:sizeof r]];
+    }
+    return out;
+}
+
 /// One of the keyboard's two sets of lights, and what we owe it.
 @interface Zone : NSObject
 @property (nonatomic) BOOL isRing;              // else the lights under the keys
@@ -282,7 +303,16 @@ static OSStatus Turned(EventHandlerCallRef next, EventRef event, void *ctx) {
 
 - (BOOL)knobEnabled { return [NSUserDefaults.standardUserDefaults boolForKey:kKnobKey]; }
 
+- (BOOL)pageEnabled { return [NSUserDefaults.standardUserDefaults boolForKey:@"ringPages"]; }
+
+- (void)setPageEnabled:(BOOL)on {
+    if (on) [NSUserDefaults.standardUserDefaults setBool:NO forKey:kKnobKey];
+    [NSUserDefaults.standardUserDefaults setBool:on forKey:@"ringPages"];
+    [self syncKnob];
+}
+
 - (void)setKnobEnabled:(BOOL)on {
+    if (on) [NSUserDefaults.standardUserDefaults setBool:NO forKey:@"ringPages"];
     [NSUserDefaults.standardUserDefaults setBool:on forKey:kKnobKey];
     [self syncKnob];
 }
@@ -363,11 +393,12 @@ static OSStatus Turned(EventHandlerCallRef next, EventRef event, void *ctx) {
     NSUserDefaults *d = NSUserDefaults.standardUserDefaults;
     NSUInteger layers = _keyboard->knobLayers;
     if (!layers) return;
-    BOOL want = self.enabled && self.knobEnabled && !_quitting;
-    BOOL taken = [d boolForKey:self.takenKey], known = _keys.count == layers * 2;
-    [self listen:want];
-    if (!want && !taken) return;
-    if (want && taken && known) return;
+    // Legacy true means task switching. Store the current mode for recovery.
+    NSInteger taken = [d integerForKey:self.takenKey];
+    NSInteger want = _quitting ? 0 : self.pageEnabled ? 2 : (self.enabled && self.knobEnabled ? 1 : 0);
+    BOOL known = _keys.count == layers * 2;
+    [self listen:want == 1];
+    if (want == taken && (!want || known)) return;
     if (!known) {
         NSMutableArray *ask = [NSMutableArray array];
         [_keys removeAllObjects];
@@ -379,17 +410,20 @@ static OSStatus Turned(EventHandlerCallRef next, EventRef event, void *ctx) {
     }
     NSMutableArray *keys = [NSMutableArray array];
     for (NSUInteger i = 0; i < layers * 2; i++) [keys addObject:_keys[@(i)]];
-    NSArray<NSData *> *reports = KnobReports(keys, want);
+    // Restore the old mode before applying the other one on the next tick.
+    NSInteger mode = taken && taken != want ? 0 : want;
+    NSArray<NSData *> *reports = (mode ?: taken) == 2 ? PageReports(keys, mode != 0)
+                                                     : KnobReports(keys, mode != 0);
     for (NSData *r in reports) {
         const uint8_t *b = r.bytes;
         _keys[@(b[1] * 2 + b[3])] = @(b[5]);
     }
     // Noted before it is written: if we die in between, the next run looks.
     NSString *takenKey = self.takenKey;
-    if (want) [d setBool:YES forKey:takenKey]; else [d removeObjectForKey:takenKey];
+    if (mode) [d setInteger:mode forKey:takenKey]; else [d removeObjectForKey:takenKey];
     [self send:reports failed:^{
         [self->_keys removeAllObjects];
-        [d setBool:YES forKey:takenKey];
+        [d setInteger:(mode ?: taken) forKey:takenKey];
     }];
 }
 

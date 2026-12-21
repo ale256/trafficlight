@@ -11,6 +11,7 @@
 @property (nonatomic, readonly) NSString *keyboardName;
 @property (nonatomic, readonly) BOOL hasRing, hasKnob;
 @property (nonatomic) BOOL enabled;              // persisted; off until asked for
+@property (nonatomic) BOOL pageEnabled;
 @property (nonatomic) BOOL knobEnabled;          // persisted; the knob picks lights, not volume
 /// One click of the knob: +1 clockwise, -1 the other way.
 @property (nonatomic, copy) void (^onTurn)(NSInteger step);
@@ -40,4 +41,5 @@ extern NSArray<NSData *> *BacklightRestoreReports(uint8_t channel, NSArray<NSNum
 extern NSArray<NSNumber *> *SettleSaved(NSArray<NSNumber *> *now, NSArray<NSNumber *> *gave);
 /// The reports that swap volume for our keys, or back, given what the knob sends
 /// now: two keycodes a layer, anticlockwise first. Anything else is left alone.
+extern NSArray<NSData *> *PageReports(NSArray<NSNumber *> *keys, BOOL pages);
 extern NSArray<NSData *> *KnobReports(NSArray<NSNumber *> *keys, BOOL ours);

@@ -164,6 +164,8 @@ moving the keyboard to another computer; if you unplug it while this is on, the
 knob does nothing elsewhere until it has been back here. Underneath, the knob
 sends F16 and F17, and TrafficLight takes those two keys while this is on.
 
+**Knob turns pages** sends Page Up counterclockwise and Page Down clockwise. It replaces task switching and leaves Fn unchanged. Turn it off to restore volume.
+
 ## The number pad
 
 Any keyboard's number pad can open sessions instead of typing digits. Turn it on
@@ -175,7 +177,7 @@ from the menu bar under **Number pad opens sessions**; after that the **Num** ke
 |---|---|
 | `1`–`9` | the session with that number |
 | `0` | the most urgent one |
-| `.` | Dismiss the current light. Press once to see its name, then again within 3 seconds to confirm. The conversation stays intact. |
+| `.` | Dismiss the current light. Press once to see its name in a pop-up on the display under the pointer, then again within 3 seconds to confirm. The conversation stays intact. |
 | `Enter` | the one the ring is showing right now |
 | `/` `*` `-` | Claude, ChatGPT, Cursor |
 | `+` | a new Claude Code session |
@@ -191,6 +193,8 @@ On an ATM 98 the lights under the keys breathe in cyan for as long as the mode i
 on, about fifteen breaths a minute like someone at rest, at full brightness;
 your own brightness comes back with the rest of your lighting. Nothing is written to the keyboard for any of this and
 no permission is needed: quit TrafficLight and the pad types digits.
+
+In page mode, opening a Codex chat with a number key also tries to focus the conversation for Page Up and Page Down. This optional step needs macOS Accessibility access for TrafficLight. It never clicks or moves the pointer.
 
 ## Naming a light
 

@@ -20,6 +20,7 @@ extern NSDictionary<NSString *, NSNumber *> *AssignSlots(NSDictionary<NSString *
 /// session is known to the desktop app by an id of its own.
 extern NSURL *SessionLink(NSDictionary *session, NSString *desktopID);
 
-extern void OpenSession(NSDictionary *session);
+extern BOOL PagingAccess(BOOL prompt);
+extern void OpenSession(NSDictionary *session, BOOL paging);
 extern void OpenApp(NSString *agent);
 extern void NewClaudeSession(void);

@@ -233,6 +233,7 @@ BOOL ConfirmDismiss(NSDictionary *pending, NSDictionary *current, NSTimeInterval
 @property (nonatomic) BOOL flashOn;
 @property (nonatomic, copy) NSDictionary *pendingDismiss;
 @property (nonatomic, strong) NSDate *askedAt;
+@property (nonatomic, strong) NSPanel *dismissPanel;
 @property (nonatomic, copy) NSString *picked;   // the light the knob is on, by id
 @property (nonatomic, strong) NSDate *pickedAt;
 @property (nonatomic, strong) NSTimer *quarters;   // the ring's clock
@@ -255,6 +256,11 @@ BOOL ConfirmDismiss(NSDictionary *pending, NSDictionary *current, NSTimeInterval
     __weak Controller *weak = self;
     self.ring.onTurn = ^(NSInteger step) { [weak turn:step]; };
     self.pad = [[Pad alloc] init];
+    NSUserDefaults *prefs = NSUserDefaults.standardUserDefaults;
+    if (self.pad.enabled && self.ring.pageEnabled && ![prefs boolForKey:@"pagingAccessAsked"]) {
+        [prefs setBool:YES forKey:@"pagingAccessAsked"];
+        PagingAccess(YES);
+    }
     self.pad.onModeChange = ^{ weak.pendingDismiss = nil; [weak tick]; };
     self.pad.onKey = ^(NSString *key) { [weak padKey:key]; };
     [NSNotificationCenter.defaultCenter addObserver:self selector:@selector(willQuit)
@@ -324,6 +330,9 @@ BOOL ConfirmDismiss(NSDictionary *pending, NSDictionary *current, NSTimeInterval
         if (name.length > 16) name = [[name substringWithRange:
             [name rangeOfComposedCharacterSequencesForRange:NSMakeRange(0, 15)]] stringByAppendingString:@"…"];
         self.item.button.title = [NSString stringWithFormat:TLStr(@"Dismiss %@? Press . again"), name];
+    } else if (self.dismissPanel) {
+        [self.dismissPanel orderOut:nil];
+        self.dismissPanel = nil;
     }
     [self showRing];
 }
@@ -354,13 +363,61 @@ BOOL ConfirmDismiss(NSDictionary *pending, NSDictionary *current, NSTimeInterval
                    dispatch_get_main_queue(), ^{ self.dipping = NO; [self showLights]; });
 }
 
+// Show the question on the display in use, even when the menu bar is hidden.
+- (void)askToDismiss:(NSDictionary *)target {
+    NSPanel *panel = [[NSPanel alloc] initWithContentRect:NSMakeRect(0, 0, 376, 116)
+        styleMask:NSWindowStyleMaskBorderless | NSWindowStyleMaskNonactivatingPanel
+        backing:NSBackingStoreBuffered defer:NO];
+    panel.opaque = NO;
+    panel.backgroundColor = NSColor.clearColor;
+    panel.hasShadow = YES;
+    panel.hidesOnDeactivate = NO;
+    panel.ignoresMouseEvents = YES;
+    panel.level = NSStatusWindowLevel;
+    panel.collectionBehavior = NSWindowCollectionBehaviorCanJoinAllSpaces |
+        NSWindowCollectionBehaviorFullScreenAuxiliary | NSWindowCollectionBehaviorIgnoresCycle;
+    NSVisualEffectView *box = [[NSVisualEffectView alloc] initWithFrame:panel.contentView.bounds];
+    box.material = NSVisualEffectMaterialHUDWindow;
+    box.state = NSVisualEffectStateActive;
+    box.wantsLayer = YES;
+    box.layer.cornerRadius = 16;
+    box.layer.masksToBounds = YES;
+    panel.contentView = box;
+    NSArray *lines = @[TLStr(@"Dismiss this light?"), DisplayName(target),
+                       TLStr(@"Press keypad . again within 3 seconds to confirm")];
+    for (NSUInteger i = 0; i < lines.count; i++) {
+        NSTextField *label = [NSTextField labelWithString:lines[i]];
+        label.frame = NSMakeRect(16, 78 - 30 * i, 344, 22);
+        label.alignment = NSTextAlignmentCenter;
+        label.lineBreakMode = NSLineBreakByTruncatingTail;
+        label.maximumNumberOfLines = 1;
+        label.font = [NSFont systemFontOfSize:i == 1 ? 17 : 13
+                                      weight:i == 1 ? NSFontWeightSemibold : NSFontWeightMedium];
+        [box addSubview:label];
+    }
+    NSScreen *screen = NSScreen.mainScreen;
+    for (NSScreen *s in NSScreen.screens)
+        if (NSPointInRect(NSEvent.mouseLocation, s.frame)) { screen = s; break; }
+    NSRect area = screen.visibleFrame;
+    [panel setFrameOrigin:NSMakePoint(NSMidX(area) - 188, NSMidY(area) - 58)];
+    [self.dismissPanel orderOut:nil];
+    self.dismissPanel = panel;
+    [panel orderFrontRegardless];
+    self.pickedAt = self.askedAt = [NSDate date];
+    dispatch_after(dispatch_time(DISPATCH_TIME_NOW, 3 * NSEC_PER_SEC), dispatch_get_main_queue(), ^{
+        if (self.dismissPanel != panel) return;
+        self.pendingDismiss = nil;
+        [self showLights];
+    });
+}
+
 // Enter opens what the ring is showing right now; 0 always opens the most
 // urgent one.
 - (void)padKey:(NSString *)key {
     if ([key isEqual:@"."]) {
         NSDictionary *target = RingSession(self.sessions, self.picked, self.quarter);
         if (!target) { self.pendingDismiss = nil; [self showLights]; NSBeep(); return; }
-        if (ConfirmDismiss(self.pendingDismiss, target, -self.askedAt.timeIntervalSinceNow)) {
+        if (self.dismissPanel.isVisible && ConfirmDismiss(self.pendingDismiss, target, -self.askedAt.timeIntervalSinceNow)) {
             // Re-read before removal in case a new turn arrived between UI ticks.
             NSDictionary *current = RingSession(ReadSessions(), self.picked, self.quarter);
             if (!ConfirmDismiss(self.pendingDismiss, current, -self.askedAt.timeIntervalSinceNow) ||
@@ -372,7 +429,7 @@ BOOL ConfirmDismiss(NSDictionary *pending, NSDictionary *current, NSTimeInterval
         }
         self.pendingDismiss = target;
         self.picked = target[@"id"];
-        self.pickedAt = self.askedAt = [NSDate date];
+        [self askToDismiss:target];
         [self showLights];
         return;
     }
@@ -394,7 +451,7 @@ BOOL ConfirmDismiss(NSDictionary *pending, NSDictionary *current, NSTimeInterval
     self.picked = target[@"id"];
     self.pickedAt = [NSDate date];
     [self showLights];
-    OpenSession(target);
+    OpenSession(target, self.ring.pageEnabled && ![key isEqual:@"enter"]);
 }
 
 - (void)menuNeedsUpdate:(NSMenu *)menu {
@@ -494,6 +551,10 @@ BOOL ConfirmDismiss(NSDictionary *pending, NSDictionary *current, NSTimeInterval
         knob.state = self.ring.knobEnabled ? NSControlStateValueOn : NSControlStateValueOff;
         knob.enabled = self.ring.enabled;
         [menu addItem:knob];
+        NSMenuItem *pages = [menu addItemWithTitle:TLStr(@"　Knob turns pages")
+                                            action:@selector(togglePages) keyEquivalent:@""];
+        pages.target = self;
+        pages.state = self.ring.pageEnabled ? NSControlStateValueOn : NSControlStateValueOff;
         }
     }
 
@@ -529,6 +590,11 @@ BOOL ConfirmDismiss(NSDictionary *pending, NSDictionary *current, NSTimeInterval
 }
 
 - (void)togglePad { self.pad.enabled = !self.pad.enabled; }   // onModeChange redraws
+
+- (void)togglePages {
+    self.ring.pageEnabled = !self.ring.pageEnabled;
+    [self tick];
+}
 
 - (void)toggleKnob {
     self.ring.knobEnabled = !self.ring.knobEnabled;

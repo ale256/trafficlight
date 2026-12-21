@@ -1,5 +1,5 @@
 // Global hot keys on the pad's own key codes. Nothing is written to a keyboard,
-// and nothing needs the Accessibility permission: in number mode only Num is
+// and the hotkeys need no Accessibility permission: in number mode only Num is
 // taken, and the moment this process is gone the pad is a number pad again.
 
 #import "pad.h"
@@ -171,15 +171,104 @@ void OpenApp(NSString *agent) {
     NSBeep();
 }
 
+// Electron puts the composer inside the conversation scroll host. Focus the
+// host itself so native Page Up/Down work without clicking message contents.
+static id AXRead(AXUIElementRef e, CFStringRef key) {
+    CFTypeRef value = NULL;
+    if (e) AXUIElementCopyAttributeValue(e, key, &value);
+    return CFBridgingRelease(value);
+}
+
+BOOL IsTranscript(NSArray *classes, NSString *label, NSString *role) {
+    if ([classes isKindOfClass:NSArray.class] && [classes containsObject:@"thread-scroll-container"]) return YES;
+    return ( [role isEqual:@"AXGroup"] || [role isEqual:@"AXScrollArea"] ) &&
+        [@[@"Conversation", @"对话", @"会话", @"交谈", @"對話", @"聊天"] containsObject:label ?: @""];
+}
+
+static BOOL FocusTranscript(NSRunningApplication *app) {
+    AXUIElementRef ax = AXUIElementCreateApplication(app.processIdentifier);
+    AXUIElementSetMessagingTimeout(ax, 0.15);
+    id focus = AXRead(ax, kAXFocusedUIElementAttribute);
+    id window = AXRead(ax, kAXFocusedWindowAttribute);
+    CGPoint origin;
+    CGSize size;
+    id pos = AXRead((__bridge AXUIElementRef)window, kAXPositionAttribute);
+    id dim = AXRead((__bridge AXUIElementRef)window, kAXSizeAttribute);
+    BOOL bounds = pos && dim && AXValueGetValue((__bridge AXValueRef)pos,kAXValueCGPointType,&origin)
+                  && AXValueGetValue((__bridge AXValueRef)dim,kAXValueCGSizeType,&size);
+    BOOL ok = NO;
+    // Hit testing only identifies elements. It never moves the pointer or clicks.
+    for (int i = 0; i < 4 && !ok; i++) {
+        id node = focus;
+        if (i) {
+            if (!bounds) break;
+            AXUIElementRef hit = NULL;
+            AXUIElementCopyElementAtPosition(ax, origin.x + size.width * (i == 1 ? .50 : i == 2 ? .36 : .65),
+                                             origin.y + size.height * .45, &hit);
+            node = CFBridgingRelease(hit);
+        }
+        for (int depth = 0; node && depth < 26; depth++) {
+            AXUIElementRef e = (__bridge AXUIElementRef)node;
+            NSString *role = AXRead(e,kAXRoleAttribute);
+            if ([role isEqual:@"AXWindow"] || [role isEqual:@"AXWebArea"]) break;
+            if (IsTranscript(AXRead(e,CFSTR("AXDOMClassList")), AXRead(e,kAXDescriptionAttribute),role)) {
+                if (!app.active) break;
+                ok = AXUIElementSetAttributeValue(e,kAXFocusedAttribute,kCFBooleanTrue) == kAXErrorSuccess
+                     && [AXRead(e,kAXFocusedAttribute) boolValue];
+                if (ok) break;
+            }
+            node = AXRead(e,kAXParentAttribute);
+        }
+    }
+    CFRelease(ax);
+    return ok;
+}
+
+BOOL PagingAccess(BOOL prompt) {
+    if (AXIsProcessTrusted()) return YES;
+    if (prompt) {
+        static dispatch_once_t once;
+        dispatch_once(&once, ^{
+            AXIsProcessTrustedWithOptions((__bridge CFDictionaryRef)@{(__bridge NSString *)kAXTrustedCheckOptionPrompt:@YES});
+        });
+    }
+    return NO;
+}
+
+static void PreparePaging(void) {
+    NSUserDefaults *d = NSUserDefaults.standardUserDefaults;
+    if (!PagingAccess(YES)) {
+        [d setObject:@"permission" forKey:@"pagingFocus"];
+        return;
+    }
+    [d setObject:@"waiting" forKey:@"pagingFocus"];
+    NSTimeInterval start = NSProcessInfo.processInfo.systemUptime;
+    dispatch_async(dispatch_get_global_queue(QOS_CLASS_USER_INITIATED, 0), ^{
+        for (int i = 0; i < 6; i++) {
+            [NSThread sleepForTimeInterval:0.16];
+            NSTimeInterval elapsed = NSProcessInfo.processInfo.systemUptime - start;
+            if (elapsed > 1.5 || CGEventSourceSecondsSinceLastEventType(kCGEventSourceStateCombinedSessionState,kCGEventLeftMouseDown) < elapsed ||
+                CGEventSourceSecondsSinceLastEventType(kCGEventSourceStateCombinedSessionState,kCGEventKeyDown) < elapsed) return;
+            NSRunningApplication *app = NSWorkspace.sharedWorkspace.frontmostApplication;
+            if (![BundleIDs(@"codex") containsObject:app.bundleIdentifier ?: @""]) continue;
+            if (FocusTranscript(app)) { [d setObject:@"focused" forKey:@"pagingFocus"]; return; }
+        }
+        [d setObject:@"unavailable" forKey:@"pagingFocus"];
+    });
+}
+
 // Cursor has no link to one conversation, so its app is as close as we get. A
 // Claude session the desktop app does not know lives in some terminal, and there
 // is no telling which: a beep beats opening the wrong thing.
-void OpenSession(NSDictionary *s) {
+void OpenSession(NSDictionary *s, BOOL paging) {
     dispatch_async(dispatch_get_global_queue(QOS_CLASS_USER_INITIATED, 0), ^{
         BOOL claude = [s[@"agent"] isEqual:@"claude"];
         NSURL *link = SessionLink(s, claude ? DesktopID(s[@"session"]) : nil);
         dispatch_async(dispatch_get_main_queue(), ^{
-            if (link) [NSWorkspace.sharedWorkspace openURL:link];
+            if (link) {
+                if ([NSWorkspace.sharedWorkspace openURL:link] && paging && [s[@"agent"] isEqual:@"codex"])
+                    PreparePaging();
+            }
             else if (claude) NSBeep();
             else OpenApp(s[@"agent"]);
         });

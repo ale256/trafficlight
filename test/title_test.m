@@ -44,7 +44,12 @@ static NSArray *aged(NSArray<NSString *> *states, NSTimeInterval age) {
 
 static NSArray *fixture(NSArray<NSString *> *states) { return aged(states, 1); }
 
+extern BOOL IsTranscript(NSArray *, NSString *, NSString *);
 int main(void) { @autoreleasepool {
+    expect(@"focus transcript", IsTranscript(@[@"thread-scroll-container"],nil,@"AXGroup") ? @"yes":@"no", @"yes");
+    expect(@"localized transcript", IsTranscript(nil,@"对话",@"AXGroup") ? @"yes":@"no", @"yes");
+    expect(@"ignore composer", IsTranscript(nil,@"对话",@"AXTextArea") ? @"yes":@"no", @"no");
+    expect(@"ignore buttons", IsTranscript(nil,@"Conversation",@"AXButton") ? @"yes":@"no", @"no");
     expect(@"nothing at all", BarTitle(@[], YES), @"○");
     expect(@"only idle sessions", BarTitle(fixture(@[@"idle", @"idle"]), YES), @"⚪");
     expect(@"only stale sessions", BarTitle(fixture(@[@"stale"]), YES), @"⚪");
@@ -189,6 +194,19 @@ int main(void) { @autoreleasepool {
     expect(@"twice is a no-op", knob(@[@0x6B, @0x6C], YES), @"");
     expect(@"leave F18 and F19 alone", knob(@[@0x6D, @0x6E], NO), @"");
 
+    NSArray *base = @[@0xAA,@0xA9,@0x4E,@0x4B,@0xAA,@0xA9,@0x4E,@0x4B];
+    NSArray *pages = @[@0x4B,@0x4E,@0x4E,@0x4B,@0x4B,@0x4E,@0x4E,@0x4B];
+    for (int enable = 0; enable <= 1; enable++) {
+        NSMutableArray *actual = [(enable ? base : pages) mutableCopy];
+        for (NSData *report in PageReports(actual, enable)) {
+            const uint8_t *b = report.bytes;
+            actual[2*b[1]+b[3]] = @(b[5]);
+        }
+        expect(enable ? @"page keys keep Fn intact" : @"page mode restores volume",
+               [actual isEqual:(enable ? pages : base)] ? @"yes" : @"no", @"yes");
+    }
+    expect(@"migrate old knob pairs", PageReports(@[@0x6D,@0x6E,@0x4E,@0x4B,@0x6B,@0x6C], YES).count == 4 ? @"yes" : @"no", @"yes");
+    expect(@"keep custom knob keys", PageReports(@[@0x6D,@0x40], YES).count ? @"no" : @"yes", @"yes");
     NSDictionary *light = @{@"id":@"a", @"codexTurn":@"one"};
     expect(@"first decimal only prompts", ConfirmDismiss(nil, light, 0) ? @"remove" : @"ask", @"ask");
     expect(@"second tap confirms", ConfirmDismiss(light, light, 2.9) ? @"yes" : @"no", @"yes");
