@@ -50,6 +50,10 @@ static uint8_t Saturation(NSString *state) { return [state isEqualToString:RingI
 // Cyan: no light uses it, and it looks far brighter than blue at the same level.
 enum { kPadHue = 128, kOldPadHue = 170 };   // the blue an earlier version used
 enum { kOldCarouselEffect = 45 };             // what an earlier version left the ATM 98's keys on
+// The number pad's keys breathe, at the pace of someone at rest: about fifteen
+// breaths a minute. QMK's breathing peaks twice per turn of its sine, which at a
+// speed s takes 524288 / s ms, so one breath is 262144 / s: 64 gives 4.1 s.
+enum { kBreathing = 5, kBreathSpeed = 64 };
 
 // A question, tagged. The keyboard answers everyone who has it open at once, so a
 // configurator's questions come back to us too, and an answer from just before we
@@ -77,8 +81,10 @@ static NSArray<NSData *> *SolidState(uint8_t channel, NSString *state) {
 // back as solid, and setting solid again changed nothing. Passing through off
 // first makes sure the keyboard sees a change.
 static NSArray<NSData *> *KeysSolid(uint8_t channel) {
-    return [@[Report(kSet, channel, kRingEffect, kOff, 0)]
-            arrayByAddingObjectsFromArray:Solid(channel, kPadHue)];
+    return [[@[Report(kSet, channel, kRingEffect, kOff, 0)]
+             arrayByAddingObjectsFromArray:Solid(channel, kPadHue)]
+            arrayByAddingObjectsFromArray:@[Report(kSet, channel, kRingEffect, kBreathing, 0),
+                                            Report(kSet, channel, kRingSpeed, kBreathSpeed, 0)]];
 }
 
 // Colour goes back while the light is still solid: QMK ignores a new hue in some
@@ -189,7 +195,7 @@ NSArray<NSData *> *KnobReports(NSArray<NSNumber *> *keys, BOOL ours) {
     if (self.isRing && s[1].intValue == kSolid && s[3].intValue == 0 && s[4].intValue == 0) return YES;   // white
     if (s[4].intValue != 255) return NO;
     if (!self.isRing)
-        return (s[1].intValue == kSolid || s[1].intValue == kOldCarouselEffect) &&
+        return (s[1].intValue == kBreathing || s[1].intValue == kSolid || s[1].intValue == kOldCarouselEffect) &&
                (s[3].intValue == kPadHue || s[3].intValue == kOldPadHue);
     if (s[1].intValue != kSolid) return NO;
     for (NSString *state in @[@"waiting", @"done", @"running", @"error"])

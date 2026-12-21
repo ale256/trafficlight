@@ -287,11 +287,13 @@ void PromptRename(NSString *path, NSString *defaultName, NSString *currentName) 
     NSUserDefaults *d = NSUserDefaults.standardUserDefaults;
     NSDictionary *old = [d dictionaryForKey:@"padSlots"], *slots = AssignSlots(old, sessions);
     if (![slots isEqual:old]) [d setObject:slots forKey:@"padSlots"];
-    if (!self.pad.active) return sessions;
+    // "key" is for the panel, which always says which digit opens a row; "slot"
+    // only while the digits do open rows, for the menu bar and the keys themselves.
     NSMutableArray *out = [NSMutableArray array];
     for (NSDictionary *s in sessions) {
         NSMutableDictionary *m = [s mutableCopy];
-        m[@"slot"] = slots[s[@"id"]];
+        m[@"key"] = slots[s[@"id"]];
+        if (self.pad.active) m[@"slot"] = slots[s[@"id"]];
         [out addObject:m];
     }
     return out;
@@ -311,11 +313,18 @@ void PromptRename(NSString *path, NSString *defaultName, NSString *currentName) 
     self.item.button.title = [NSString stringWithFormat:@"%@%@%@", self.pad.active ? @"⌨ " : @"",
                               BarTitle(self.sessions, self.flashOn),
                               PickLabel(self.sessions, self.picked)];
-    if (!self.dipping) [self.ring show:RingNow(self.sessions, self.picked, self.quarter)];
+    [self showRing];
 }
 
 - (void)nextQuarter {
     self.quarter++;
+    [self showRing];
+}
+
+// The ring, and the panel's row for whatever it is showing.
+- (void)showRing {
+    BOOL ringOn = self.ring.connected && self.ring.hasRing && self.ring.enabled;
+    self.hud.litID = ringOn ? RingSession(self.sessions, self.picked, self.quarter)[@"id"] : nil;
     if (!self.dipping) [self.ring show:RingNow(self.sessions, self.picked, self.quarter)];
 }
 

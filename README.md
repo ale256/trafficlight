@@ -110,6 +110,9 @@ six seconds so it catches your eye, then holds steady.
 A HUD panel that sits above every other window, on every Space, without ever
 taking focus. Toggle it from the menu bar under **Desktop panel**.
 
+- **Every row is its light**: a pale wash of its colour behind it. With the
+  keyboard ring on, the row the ring is showing is in its full colour, so you can
+  tell which session the ring means.
 - **Drag** it from anywhere on the panel; the position sticks across restarts,
   and is reset if the screen it lived on gets unplugged.
 - **Grouped by app**: rows sit in one block per agent, each under its own
@@ -177,12 +180,14 @@ from the menu bar under **Number pad opens sessions**; after that the **Num** ke
 | `+` | a new Claude Code session |
 
 A session keeps its number for as long as it has a light, however the lights are
-sorted; the numbers are on the dots, the menu and the panel while the mode is on.
+sorted. The panel shows each row's number whenever this is on; the dots and the
+menu show them too while the mode is on.
 A session in the Claude or ChatGPT app opens at that conversation. Cursor has no
 link to one, so its app comes forward, and a Claude session running in a terminal
 can only beep.
 
-On an ATM 98 the lights under the keys turn cyan for as long as the mode is on,
+On an ATM 98 the lights under the keys breathe in cyan for as long as the mode is
+on, about fifteen breaths a minute like someone at rest,
 at the brightness you set. Nothing is written to the keyboard for any of this and
 no permission is needed: quit TrafficLight and the pad types digits.
 
