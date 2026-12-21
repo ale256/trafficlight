@@ -183,9 +183,10 @@ int main(void) { @autoreleasepool {
         }
         return [a componentsJoinedByString:@" "];
     };
-    expect(@"volume becomes ours", knob(@[@0xAA, @0xA9, @0x4E, @0x4B], YES), @"0.0=6d 0.1=6e");
-    expect(@"and goes back", knob(@[@0x6D, @0x6E, @0x4E, @0x4B], NO), @"0.0=aa 0.1=a9");
-    expect(@"twice is a no-op", knob(@[@0x6D, @0x6E], YES), @"");
+    expect(@"volume becomes ours", knob(@[@0xAA, @0xA9, @0x4E, @0x4B], YES), @"0.0=6b 0.1=6c");
+    expect(@"and goes back", knob(@[@0x6B, @0x6C, @0x4E, @0x4B], NO), @"0.0=aa 0.1=a9");
+    expect(@"twice is a no-op", knob(@[@0x6B, @0x6C], YES), @"");
+    expect(@"leave F18 and F19 alone", knob(@[@0x6D, @0x6E], NO), @"");
 
     // A key keeps meaning the same session, whatever the urgency order does.
     NSString *(^slots)(NSDictionary *, NSArray *) = ^(NSDictionary *old, NSArray *ids) {

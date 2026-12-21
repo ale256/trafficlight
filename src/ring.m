@@ -28,10 +28,9 @@ enum { kRingBrightness = 1, kRingEffect = 2, kRingSpeed = 3, kRingColor = 4 };
 enum { kOff = 0, kSolid = 1 };
 // Out of 255. The ring sits right under your eyes; full brightness is glare.
 enum { kLevel = 45 };
-// The knob. F18 and F19 exist on no keyboard you are likely to own, and macOS
-// hands them to whoever registers them without asking for any permission.
+// Use F16 and F17 for the knob so F19 remains available for voice input.
 enum { kGetKnob = 0x14, kSetKnob = 0x15 };
-enum { kVolumeUp = 0xA9, kVolumeDown = 0xAA, kF18 = 0x6D, kF19 = 0x6E };
+enum { kVolumeUp = 0xA9, kVolumeDown = 0xAA, kF16 = 0x6B, kF17 = 0x6C };
 enum { kKnobSignature = 'TLkb' };
 
 static NSData *Report(uint8_t cmd, uint8_t channel, uint8_t field, uint8_t a, uint8_t b) {
@@ -130,8 +129,8 @@ NSArray<NSNumber *> *SettleSaved(NSArray<NSNumber *> *now, NSArray<NSNumber *> *
 }
 
 NSArray<NSData *> *KnobReports(NSArray<NSNumber *> *keys, BOOL ours) {
-    NSDictionary *swap = ours ? @{ @(kVolumeDown): @(kF18), @(kVolumeUp): @(kF19) }
-                              : @{ @(kF18): @(kVolumeDown), @(kF19): @(kVolumeUp) };
+    NSDictionary *swap = ours ? @{ @(kVolumeDown): @(kF16), @(kVolumeUp): @(kF17) }
+                              : @{ @(kF16): @(kVolumeDown), @(kF17): @(kVolumeUp) };
     NSMutableArray *out = [NSMutableArray array];
     for (NSUInteger i = 0; i < keys.count; i++) {
         NSNumber *to = swap[keys[i]];
@@ -347,7 +346,7 @@ static OSStatus Turned(EventHandlerCallRef next, EventRef event, void *ctx) {
 }
 
 - (void)listen:(BOOL)on {
-    const UInt32 codes[2] = { kVK_F18, kVK_F19 };
+    const UInt32 codes[2] = { kVK_F16, kVK_F17 };
     for (UInt32 i = 0; i < 2; i++) {
         if (on && !_hotkeys[i]) {
             EventHotKeyID which = { kKnobSignature, i };

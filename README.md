@@ -162,7 +162,7 @@ That one *is* stored in the keyboard, because VIA has no other way to reassign a
 key. Volume is put back when you turn this off or quit, so do that before
 moving the keyboard to another computer; if you unplug it while this is on, the
 knob does nothing elsewhere until it has been back here. Underneath, the knob
-sends F18 and F19, and TrafficLight takes those two keys while this is on.
+sends F16 and F17, and TrafficLight takes those two keys while this is on.
 
 ## The number pad
 
