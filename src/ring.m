@@ -144,19 +144,20 @@ NSArray<NSData *> *KnobReports(NSArray<NSNumber *> *keys, BOOL ours) {
 // Only change the ATM 98 base layers. Fn already has its own page keys.
 NSArray<NSData *> *PageReports(NSArray<NSNumber *> *keys, BOOL pages) {
     const uint8_t volume[] = { kVolumeDown, kVolumeUp };
-    const uint8_t page[] = { 0x4B, 0x4E }; // Page Up, Page Down
+    const uint8_t arrow[] = { 0x52, 0x51 }; // Up, Down: one small step per detent
     NSMutableArray *out = [NSMutableArray array];
     for (NSUInteger i = 0; i < keys.count; i++) {
         if ((i / 2) % 2) continue;
         uint8_t dir = i % 2;
-        // A previous build can leave a complete F18/F19 or F16/F17 pair
-        // in the keyboard. Migrate only matching pairs on the base layers.
+        // Older versions assigned whole-page or function keys to both directions.
         NSUInteger first = i - dir;
         int left = keys[first].intValue;
-        BOOL legacy = pages && first + 1 < keys.count && (left == 0x6D || left == kF16)
-                      && keys[first + 1].intValue == left + 1;
-        if (!legacy && keys[i].intValue != (pages ? volume[dir] : page[dir])) continue;
-        uint8_t r[kReportSize] = { kSetKnob, i / 2, 0, dir, 0, pages ? page[dir] : volume[dir] };
+        int right = first + 1 < keys.count ? keys[first + 1].intValue : -1;
+        BOOL oldPages = left == 0x4B && right == 0x4E;
+        BOOL oldTasks = (left == 0x6D || left == kF16) && right == left + 1;
+        if (!oldPages && !(pages && oldTasks) &&
+            keys[i].intValue != (pages ? volume[dir] : arrow[dir])) continue;
+        uint8_t r[kReportSize] = { kSetKnob, i / 2, 0, dir, 0, pages ? arrow[dir] : volume[dir] };
         [out addObject:[NSData dataWithBytes:r length:sizeof r]];
     }
     return out;
@@ -236,6 +237,8 @@ NSArray<NSData *> *PageReports(NSArray<NSNumber *> *keys, BOOL pages) {
     EventHotKeyRef _hotkeys[2];
     uint8_t _knobRound;
     BOOL _quitting;
+    BOOL _canPost;
+    NSTimeInterval _checkPostAt;
 }
 
 static void Arrived(void *ctx, IOReturn r, void *sender, IOHIDDeviceRef device) {
@@ -251,6 +254,15 @@ static void Input(void *ctx, IOReturn r, void *sender, IOHIDReportType type,
     if (r == kIOReturnSuccess && length >= kReportSize) [(__bridge Ring *)ctx reply:bytes];
 }
 
+// Finish both key strokes before handling the next detent, even on reversal.
+void ScrollDetent(BOOL clockwise, void (^emit)(CGKeyCode, BOOL)) {
+    CGKeyCode key = clockwise ? kVK_DownArrow : kVK_UpArrow;
+    for (int i = 0; i < 2; ++i) {
+        emit(key, YES);
+        emit(key, NO);
+    }
+}
+
 static OSStatus Turned(EventHandlerCallRef next, EventRef event, void *ctx) {
     EventHotKeyID which;
     // The number pad has hot keys of its own, and every handler hears them all.
@@ -258,7 +270,15 @@ static OSStatus Turned(EventHandlerCallRef next, EventRef event, void *ctx) {
                           sizeof which, NULL, &which) != noErr ||
         which.signature != kKnobSignature) return eventNotHandledErr;
     Ring *ring = (__bridge Ring *)ctx;
-    if (ring.onTurn) ring.onTurn(which.id ? 1 : -1);
+    if (ring.pageEnabled) {
+        ScrollDetent(which.id != 0, ^(CGKeyCode key, BOOL down) {
+            CGEventRef stroke = CGEventCreateKeyboardEvent(NULL, key, down);
+            if (!stroke) return;
+            CGEventSetFlags(stroke, 0);
+            CGEventPost(kCGHIDEventTap, stroke);
+            CFRelease(stroke);
+        });
+    } else if (ring.onTurn) ring.onTurn(which.id ? 1 : -1);
     return noErr;
 }
 
@@ -395,10 +415,22 @@ static OSStatus Turned(EventHandlerCallRef next, EventRef event, void *ctx) {
     if (!layers) return;
     // Legacy true means task switching. Store the current mode for recovery.
     NSInteger taken = [d integerForKey:self.takenKey];
-    NSInteger want = _quitting ? 0 : self.pageEnabled ? 2 : (self.enabled && self.knobEnabled ? 1 : 0);
+    // 1: switch tasks, 2: direct arrows, 3: two arrows via F16/F17.
+    // Keep hardware scrolling available until macOS permits sending keys.
+    NSTimeInterval now = NSProcessInfo.processInfo.systemUptime;
+    if (self.pageEnabled && now >= _checkPostAt) {
+        _canPost = CGPreflightPostEventAccess();
+        _checkPostAt = now + 2;
+    }
+    NSInteger want = _quitting ? 0 : self.pageEnabled ? (_canPost ? 3 : 2)
+                                                    : (self.enabled && self.knobEnabled ? 1 : 0);
     BOOL known = _keys.count == layers * 2;
-    [self listen:want == 1];
-    if (want == taken && (!want || known)) return;
+    [self listen:want == 1 || want == 3];
+    if (want == 3 && (!_hotkeys[0] || !_hotkeys[1])) {
+        [self listen:NO];
+        want = 2;
+    }
+    if (want == taken && (!want || (known && want != 2))) return;
     if (!known) {
         NSMutableArray *ask = [NSMutableArray array];
         [_keys removeAllObjects];
@@ -412,8 +444,19 @@ static OSStatus Turned(EventHandlerCallRef next, EventRef event, void *ctx) {
     for (NSUInteger i = 0; i < layers * 2; i++) [keys addObject:_keys[@(i)]];
     // Restore the old mode before applying the other one on the next tick.
     NSInteger mode = taken && taken != want ? 0 : want;
+    // Also recover a keyboard disconnected while the old build was running.
+    if (want == 3 && !taken) {
+        NSArray *restore = PageReports(keys, NO);
+        if (restore.count) {
+            for (NSData *report in restore) {
+                const uint8_t *b = report.bytes;
+                keys[b[1] * 2 + b[3]] = @(b[5]);
+            }
+        }
+    }
     NSArray<NSData *> *reports = (mode ?: taken) == 2 ? PageReports(keys, mode != 0)
                                                      : KnobReports(keys, mode != 0);
+    if (!reports.count && mode == taken) return;
     for (NSData *r in reports) {
         const uint8_t *b = r.bytes;
         _keys[@(b[1] * 2 + b[3])] = @(b[5]);

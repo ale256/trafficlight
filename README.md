@@ -164,7 +164,7 @@ moving the keyboard to another computer; if you unplug it while this is on, the
 knob does nothing elsewhere until it has been back here. Underneath, the knob
 sends F16 and F17, and TrafficLight takes those two keys while this is on.
 
-**Knob turns pages** sends Page Up counterclockwise and Page Down clockwise. It replaces task switching and leaves Fn unchanged. Turn it off to restore volume.
+**Knob scrolls in small steps** sends two Up or Down keystrokes per detent via F16/F17. Without macOS Accessibility access or if those hotkeys are unavailable, it falls back to one hardware arrow per detent. It replaces task switching and leaves Fn unchanged. Turn it off to restore volume.
 
 ## The number pad
 
@@ -194,7 +194,7 @@ on, about fifteen breaths a minute like someone at rest, at full brightness;
 your own brightness comes back with the rest of your lighting. Nothing is written to the keyboard for any of this and
 no permission is needed: quit TrafficLight and the pad types digits.
 
-In page mode, opening a Codex chat with a number key also tries to focus the conversation for Page Up and Page Down. This optional step needs macOS Accessibility access for TrafficLight. It never clicks or moves the pointer.
+In small-step mode, opening a Codex chat with a number key also tries to focus the conversation for arrow-key scrolling. This optional step needs macOS Accessibility access for TrafficLight. It never clicks or moves the pointer.
 
 ## Naming a light
 
@@ -462,6 +462,8 @@ Every three seconds TrafficLight reads thread names and latest turn states from
 Running turns show green, completed turns yellow and failures purple. The ring
 and number pad use the same thread IDs as the menu. If the local history schema
 is unavailable, `notify` can still report completed turns.
+
+For live Codex turns, TrafficLight checks visible approval badges and permission buttons using macOS Accessibility. A matching conversation takes priority in red until the prompt clears. An unmatched permission card shows a general red Codex indicator. Hidden or unrecognized prompts may be missed. This check does not answer requests or save UI text.
 
 ## Wiring up another agent
 

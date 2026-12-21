@@ -179,6 +179,8 @@ static BOOL FreshFinish(NSDictionary *s) {
 NSDictionary *RingSession(NSArray<NSDictionary *> *sessions, NSString *picked, NSUInteger quarter) {
     for (NSDictionary *s in sessions) if (picked && [s[@"id"] isEqual:picked]) return s;
     NSArray<NSDictionary *> *busy = BusySessions(sessions);
+    for (NSDictionary *s in busy)
+        if ([s[@"agent"] isEqual:@"codex"] && [s[@"effective"] isEqual:@"waiting"]) return s;
     for (NSDictionary *s in busy) if (FreshFinish(s)) return s;
     return busy.count ? busy[quarter / 4 % busy.count] : nil;
 }
@@ -187,6 +189,7 @@ NSString *RingNow(NSArray<NSDictionary *> *sessions, NSString *picked, NSUIntege
     NSDictionary *s = RingSession(sessions, picked, quarter);
     if (!s) return RingIdle;
     if (picked && [s[@"id"] isEqual:picked]) return RingState(@[s], quarter / 2 % 2 == 0);
+    if ([s[@"agent"] isEqual:@"codex"] && [s[@"effective"] isEqual:@"waiting"]) return @"waiting";
     if (FreshFinish(s)) return quarter % 2 ? RingDark : RingIdle;
     if (BusySessions(sessions).count > 1 && quarter % 4 == 3) return RingDark;
     return s[@"effective"];
@@ -224,6 +227,22 @@ BOOL ConfirmDismiss(NSDictionary *pending, NSDictionary *current, NSTimeInterval
            [(pending[@"codexTurn"] ?: @"") isEqual:(current[@"codexTurn"] ?: @"")];
 }
 
+// Only overlay matching live turns. A late UI scan must never turn a finished
+// conversation red or carry an old prompt into another turn.
+NSArray *WithApprovals(NSArray *sessions, NSDictionary *pending) {
+    if (!pending.count) return sessions;
+    NSMutableArray *waiting = [NSMutableArray array], *rest = [NSMutableArray array];
+    for (NSDictionary *s in sessions) {
+        if ([s[@"agent"] isEqual:@"codex"] && [s[@"state"] isEqual:@"running"] &&
+            [pending[s[@"id"]] isEqual:s[@"codexTurn"]]) {
+            NSMutableDictionary *row = [s mutableCopy];
+            row[@"effective"] = @"waiting";
+            [waiting addObject:row];
+        } else [rest addObject:s];
+    }
+    return [waiting arrayByAddingObjectsFromArray:rest];
+}
+
 @interface Controller : NSObject <NSMenuDelegate>
 @property (nonatomic, strong) NSStatusItem *item;
 @property (nonatomic, strong) NSArray<NSDictionary *> *sessions;
@@ -231,6 +250,10 @@ BOOL ConfirmDismiss(NSDictionary *pending, NSDictionary *current, NSTimeInterval
 @property (nonatomic, strong) Ring *ring;
 @property (nonatomic, strong) Pad *pad;
 @property (nonatomic) BOOL flashOn;
+@property (nonatomic) BOOL checkingApprovals;
+@property (nonatomic) double nextApprovalScan;
+@property (nonatomic, copy) NSDictionary *approvals;
+@property (nonatomic) BOOL unidentifiedApproval;
 @property (nonatomic, copy) NSDictionary *pendingDismiss;
 @property (nonatomic, strong) NSDate *askedAt;
 @property (nonatomic, strong) NSPanel *dismissPanel;
@@ -256,11 +279,7 @@ BOOL ConfirmDismiss(NSDictionary *pending, NSDictionary *current, NSTimeInterval
     __weak Controller *weak = self;
     self.ring.onTurn = ^(NSInteger step) { [weak turn:step]; };
     self.pad = [[Pad alloc] init];
-    NSUserDefaults *prefs = NSUserDefaults.standardUserDefaults;
-    if (self.pad.enabled && self.ring.pageEnabled && ![prefs boolForKey:@"pagingAccessAsked"]) {
-        [prefs setBool:YES forKey:@"pagingAccessAsked"];
-        PagingAccess(YES);
-    }
+    if ((self.ring.pageEnabled || [NSRunningApplication runningApplicationsWithBundleIdentifier:@"com.openai.codex"].count) && !AXIsProcessTrusted()) PagingAccess(YES);
     self.pad.onModeChange = ^{ weak.pendingDismiss = nil; [weak tick]; };
     self.pad.onKey = ^(NSString *key) { [weak padKey:key]; };
     [NSNotificationCenter.defaultCenter addObserver:self selector:@selector(willQuit)
@@ -292,6 +311,7 @@ BOOL ConfirmDismiss(NSDictionary *pending, NSDictionary *current, NSTimeInterval
 // numbers are kept up in number mode too, so switching back finds them unmoved.
 - (NSArray<NSDictionary *> *)numberedSessions {
     NSArray<NSDictionary *> *sessions = LoadSessions();
+    sessions = WithApprovals(sessions, self.approvals);
     if (!self.pad.enabled) return sessions;
     NSUserDefaults *d = NSUserDefaults.standardUserDefaults;
     NSDictionary *old = [d dictionaryForKey:@"padSlots"], *slots = AssignSlots(old, sessions);
@@ -308,10 +328,38 @@ BOOL ConfirmDismiss(NSDictionary *pending, NSDictionary *current, NSTimeInterval
     return out;
 }
 
+- (void)checkApprovals {
+    double now = NSProcessInfo.processInfo.systemUptime;
+    if (self.checkingApprovals || now < self.nextApprovalScan) return;
+    self.nextApprovalScan = now + 1;
+    NSMutableArray *live = [NSMutableArray array];
+    for (NSDictionary *s in self.sessions)
+        if ([s[@"agent"] isEqual:@"codex"] && [s[@"state"] isEqual:@"running"] && s[@"codexTurn"])
+            [live addObject:s];
+    self.checkingApprovals = YES;
+    dispatch_async(dispatch_get_global_queue(QOS_CLASS_UTILITY, 0), ^{
+        BOOL trusted = AXIsProcessTrusted();
+        NSSet *hits = CodexApprovals(live);
+        NSMutableDictionary *pending = [NSMutableDictionary dictionary];
+        for (NSDictionary *s in live)
+            if ([hits containsObject:s[@"id"]]) pending[s[@"id"]] = s[@"codexTurn"];
+        dispatch_async(dispatch_get_main_queue(), ^{
+            self.checkingApprovals = NO;
+            self.approvals = pending;
+            self.unidentifiedApproval = [hits containsObject:@"*"];
+            NSString *status = !trusted ? @"permission" : hits.count ? @"waiting" : @"ready";
+            NSUserDefaults *d = NSUserDefaults.standardUserDefaults;
+            if (![[d stringForKey:@"approvalMonitor"] isEqual:status])
+                [d setObject:status forKey:@"approvalMonitor"];
+        });
+    });
+}
+
 - (void)tick {
     [self pollAgents];
     self.flashOn = !self.flashOn;
     self.sessions = [self numberedSessions];
+    [self checkApprovals];
     [self.ring showPadMode:self.pad.active];
     if (self.pendingDismiss && !ConfirmDismiss(self.pendingDismiss,
             RingSession(self.sessions, self.picked, self.quarter), -self.askedAt.timeIntervalSinceNow))
@@ -325,6 +373,8 @@ BOOL ConfirmDismiss(NSDictionary *pending, NSDictionary *current, NSTimeInterval
     self.item.button.title = [NSString stringWithFormat:@"%@%@%@", self.pad.active ? @"⌨ " : @"",
                               BarTitle(self.sessions, self.flashOn),
                               PickLabel(self.sessions, self.picked)];
+    if (self.unidentifiedApproval)
+        self.item.button.title = [@"🔴 Codex " stringByAppendingString:self.item.button.title];
     if (self.pendingDismiss) {
         NSString *name = DisplayName(self.pendingDismiss);
         if (name.length > 16) name = [[name substringWithRange:
@@ -344,6 +394,11 @@ BOOL ConfirmDismiss(NSDictionary *pending, NSDictionary *current, NSTimeInterval
 
 // The ring, and the panel's row for whatever it is showing.
 - (void)showRing {
+    if (self.unidentifiedApproval && !self.picked) {
+        self.hud.litID = nil;
+        [self.ring show:@"waiting"];
+        return;
+    }
     BOOL ringOn = self.ring.connected && self.ring.hasRing && self.ring.enabled;
     self.hud.litID = ringOn ? RingSession(self.sessions, self.picked, self.quarter)[@"id"] : nil;
     if (!self.dipping) [self.ring show:RingNow(self.sessions, self.picked, self.quarter)];
@@ -414,6 +469,11 @@ BOOL ConfirmDismiss(NSDictionary *pending, NSDictionary *current, NSTimeInterval
 // Enter opens what the ring is showing right now; 0 always opens the most
 // urgent one.
 - (void)padKey:(NSString *)key {
+    // An unassigned approval indicator has no safe dismissal or Enter target.
+    if (self.unidentifiedApproval && !self.picked && ([key isEqual:@"."] || [key isEqual:@"enter"])) {
+        if ([key isEqual:@"enter"]) OpenApp(@"codex"); else NSBeep();
+        return;
+    }
     if ([key isEqual:@"."]) {
         NSDictionary *target = RingSession(self.sessions, self.picked, self.quarter);
         if (!target) { self.pendingDismiss = nil; [self showLights]; NSBeep(); return; }
@@ -551,7 +611,7 @@ BOOL ConfirmDismiss(NSDictionary *pending, NSDictionary *current, NSTimeInterval
         knob.state = self.ring.knobEnabled ? NSControlStateValueOn : NSControlStateValueOff;
         knob.enabled = self.ring.enabled;
         [menu addItem:knob];
-        NSMenuItem *pages = [menu addItemWithTitle:TLStr(@"　Knob turns pages")
+        NSMenuItem *pages = [menu addItemWithTitle:TLStr(@"　Knob scrolls in small steps")
                                             action:@selector(togglePages) keyEquivalent:@""];
         pages.target = self;
         pages.state = self.ring.pageEnabled ? NSControlStateValueOn : NSControlStateValueOff;

@@ -26,7 +26,7 @@ static NSDictionary *ZH(void) {
         @"Number pad opens sessions (Num switches)": @"小键盘操作盘（按 Num 切换）",
         @"Keyboard: %@":          @"键盘：%@",
         @"Keyboard light ring":    @"键盘灯环",
-        @"　Knob turns pages": @"　旋钮上下翻页",
+        @"　Knob scrolls in small steps": @"　旋钮小步滚动",
         @"　Knob switches lights": @"　旋钮切换任务灯",
         @"Dismiss every light":   @"清掉所有灯",
         @"Quit TrafficLight":     @"退出 TrafficLight",

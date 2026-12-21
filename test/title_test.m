@@ -2,11 +2,14 @@
 // Built by test/run.sh, which compiles trafficlight.m with main() renamed away.
 
 #import <AppKit/AppKit.h>
+#import <Carbon/Carbon.h>
+extern void ScrollDetent(BOOL clockwise, void (^emit)(CGKeyCode, BOOL));
 #import "../src/hud.h"
 #import "../src/ring.h"
 #import "../src/pad.h"
 #import "../src/keyboards.h"
 
+extern NSArray *WithApprovals(NSArray *, NSDictionary *);
 extern BOOL ConfirmDismiss(NSDictionary *, NSDictionary *, NSTimeInterval);
 extern NSString *BarTitle(NSArray<NSDictionary *> *sessions, BOOL flashOn);
 extern NSString *NextPick(NSArray<NSDictionary *> *sessions, NSString *picked, NSInteger step);
@@ -194,8 +197,19 @@ int main(void) { @autoreleasepool {
     expect(@"twice is a no-op", knob(@[@0x6B, @0x6C], YES), @"");
     expect(@"leave F18 and F19 alone", knob(@[@0x6D, @0x6E], NO), @"");
 
+    NSMutableString *strokes = [NSMutableString string];
+    for (int i = 0; i < 100; i++) {
+        [strokes setString:@""];
+        ScrollDetent(i % 2, ^(CGKeyCode key, BOOL down) {
+            [strokes appendFormat:@"%@%@", key == kVK_UpArrow ? @"U" : key == kVK_DownArrow ? @"D" : @"?", down ? @"+" : @"-"];
+        });
+        if (![strokes isEqual:i % 2 ? @"D+D-D+D-" : @"U+U-U+U-"]) { [strokes setString:@"bad"]; break; }
+    }
+    expect(@"100 alternating two-step turns", strokes, @"D+D-D+D-");
     NSArray *base = @[@0xAA,@0xA9,@0x4E,@0x4B,@0xAA,@0xA9,@0x4E,@0x4B];
-    NSArray *pages = @[@0x4B,@0x4E,@0x4E,@0x4B,@0x4B,@0x4E,@0x4E,@0x4B];
+    NSArray *pages = @[@0x52,@0x51,@0x4E,@0x4B,@0x52,@0x51,@0x4E,@0x4B];
+    expect(@"upgrade Page Up/Down to arrows", PageReports(@[@0x4B,@0x4E], YES).count == 2 ? @"yes" : @"no", @"yes");
+    expect(@"no repeat writes for arrows", PageReports(pages, YES).count ? @"no" : @"yes", @"yes");
     for (int enable = 0; enable <= 1; enable++) {
         NSMutableArray *actual = [(enable ? base : pages) mutableCopy];
         for (NSData *report in PageReports(actual, enable)) {
@@ -287,6 +301,23 @@ int main(void) { @autoreleasepool {
     expect(@"one alone stays lit", ring(@[turns[1]], nil, 0, 4), @"running running running running running");
     expect(@"nothing busy is white", ring(@[turns[2]], nil, 0, 1), @"idle idle");
     NSArray *fresh = @[turns[0], @{@"id": @"d", @"effective": @"done", @"held": @1}];
+    NSDictionary *job = @{@"agent":@"codex", @"title":@"Report", @"id":@"j", @"codexTurn":@"t",
+                          @"state":@"running", @"effective":@"running", @"held":@20};
+    NSDictionary *otherJob = @{@"agent":@"codex", @"title":@"Report", @"id":@"k"};
+    expect(@"Chinese approval badge", ApprovalMatch(@[@"Report", @"需要批准"], @[job]), @"j");
+    expect(@"English combined badge", ApprovalMatch(@[@"Report, Needs approval"], @[job]), @"j");
+    expect(@"duplicate title is ambiguous", ApprovalMatch(@[@"Report", @"Needs approval"], @[job,otherJob]) ?: @"none", @"none");
+    expect(@"auto reviewer stays green", ApprovalMatch(@[@"Report", @"Reviewing"], @[job]) ?: @"none", @"none");
+    expect(@"browser approval pair", ApprovalButtons([NSSet setWithArray:@[@"Allow for this chat", @"Allow all relevant sites"]]) ? @"yes":@"no", @"yes");
+    expect(@"single deny is insufficient", ApprovalButtons([NSSet setWithObject:@"Deny"]) ? @"yes":@"no", @"no");
+    NSArray *prompt = WithApprovals(@[fresh[1],job], @{@"j":@"t"});
+    expect(@"approval outranks new finish", ring(prompt,nil,0,4), @"waiting waiting waiting waiting waiting");
+    expect(@"approval keeps session id", RingSession(prompt,nil,3)[@"id"], @"j");
+    expect(@"answer restores green", RingNow(WithApprovals(@[job],@{}),nil,0), @"running");
+    expect(@"old approval cannot leak", RingNow(WithApprovals(@[job],@{@"j":@"previous"}),nil,0), @"running");
+    NSMutableDictionary *endedJob = [job mutableCopy];
+    endedJob[@"state"] = endedJob[@"effective"] = @"done";
+    expect(@"finish beats stale UI scan", RingNow(WithApprovals(@[endedJob],@{@"j":@"t"}),nil,0), @"done");
     expect(@"a fresh finish flashes white", ring(fresh, nil, 0, 3), @"idle dark idle dark");
     NSArray *older = @[turns[0], @{@"id": @"d", @"effective": @"done", @"held": @4}];
     expect(@"three seconds on it takes its turn", ring(older, nil, 4, 6), @"done done done");
