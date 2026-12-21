@@ -21,11 +21,12 @@
 #import <IOKit/hid/IOHIDLib.h>
 
 NSString *const RingDark = @"dark";
+NSString *const RingIdle = @"idle";
 
 static NSString *const kEnabledKey = @"ringEnabled";
 static NSString *const kKnobKey    = @"ringKnob";
 static NSString *const kCarouselKey = @"padCarousel";
-static NSString *const kAnimation   = @"digits-white-on-cyan-1";
+static NSString *const kAnimation   = @"digits-white-on-cyan-60bpm";
 
 enum { kUsagePage = 0xFF60, kUsage = 0x61 };   // VIA's raw HID interface, on every keyboard
 enum { kSet = 0x07, kGet = 0x08, kReportSize = 32 };
@@ -47,8 +48,11 @@ static NSData *Report(uint8_t cmd, uint8_t channel, uint8_t field, uint8_t a, ui
 // QMK hues: the circle is 0-255. Always fully saturated — a pastel on an LED
 // behind acrylic is just white.
 static NSNumber *Hue(NSString *state) {
-    return @{ @"waiting": @0, @"done": @36, @"running": @85, @"error": @200 }[state];
+    return @{ @"waiting": @0, @"done": @36, @"running": @85, @"error": @200, RingIdle: @0 }[state];
 }
+// Nothing to report is white rather than dark: a ring that is off looks like a
+// ring that is not working.
+static uint8_t Saturation(NSString *state) { return [state isEqualToString:RingIdle] ? 0 : 255; }
 // Cyan: no light uses it, and it looks far brighter than blue at the same level.
 enum { kPadHue = 128, kOldPadHue = 170 };   // the blue an earlier version used
 
@@ -69,6 +73,11 @@ static NSArray<NSData *> *Solid(uint8_t channel, uint8_t hue) {
              Report(kSet, channel, kRingColor, hue, 255)];
 }
 
+static NSArray<NSData *> *SolidState(uint8_t channel, NSString *state) {
+    return @[Report(kSet, channel, kRingEffect, kSolid, 0),
+             Report(kSet, channel, kRingColor, Hue(state).unsignedCharValue, Saturation(state))];
+}
+
 // After a replug the keys once kept showing the stored animation while reading
 // back as solid, and setting solid again changed nothing. Passing through off
 // first makes sure the keyboard sees a change.
@@ -79,8 +88,9 @@ static NSArray<NSData *> *KeysSolid(uint8_t channel) {
 
 #pragma mark - the carousel's animation
 
-const NSTimeInterval kCarouselBeat = 0.8;
-enum { kFrameMs = 200, kFramesPerDigit = 4, kLightsPerPacket = 8, kMaxLights = 256 };
+// A resting heart: one digit a second, 60 a minute.
+const NSTimeInterval kCarouselBeat = 1.0;
+enum { kFrameMs = 250, kFramesPerDigit = 4, kLightsPerPacket = 8, kMaxLights = 256 };
 
 // Every other key stays cyan, so the mode still shows; the digit whose turn it is
 // is white for three frames and dark for the fourth.
@@ -127,7 +137,7 @@ static NSData *Brightness(uint8_t channel, uint8_t level) {
 NSArray<NSData *> *RingReports(uint8_t channel, NSString *state) {
     NSNumber *hue = Hue(state);
     if (!hue) return @[Brightness(channel, 0)];
-    return [Solid(channel, hue.unsignedCharValue) arrayByAddingObject:Brightness(channel, kLevel)];
+    return [SolidState(channel, state) arrayByAddingObject:Brightness(channel, kLevel)];
 }
 
 NSArray<NSData *> *RingRestoreReports(uint8_t channel, NSArray<NSNumber *> *s) {
@@ -226,6 +236,7 @@ NSArray<NSData *> *KnobReports(NSArray<NSNumber *> *keys, BOOL ours) {
 
 // Does it look like we left it? Only after a crash or a kill -9.
 - (BOOL)isOurs:(NSArray<NSNumber *> *)s {
+    if (self.isRing && s[1].intValue == kSolid && s[3].intValue == 0 && s[4].intValue == 0) return YES;   // white
     if (s[4].intValue != 255) return NO;
     if (!self.isRing)
         return (s[1].intValue == kSolid || (self.customEffect && s[1].intValue == self.customEffect)) &&

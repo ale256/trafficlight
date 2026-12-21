@@ -128,11 +128,11 @@ NSString *BarTitle(NSArray<NSDictionary *> *sessions, BOOL flashOn) {
 }
 
 // What a single light has to say for all of them: the most urgent session, with
-// the same blink its dot has. nil when nothing is busy.
+// the same blink its dot has. White when nothing is busy.
 NSString *RingState(NSArray<NSDictionary *> *sessions, BOOL flashOn) {
     NSDictionary *top = sessions.firstObject;   // sorted by urgency, freshest first
     NSString *st = top[@"effective"];
-    if (!st || Rank(st) > Rank(@"running")) return nil;
+    if (!st || Rank(st) > Rank(@"running")) return RingIdle;
     BOOL blinkOff = [st isEqualToString:@"done"] && !flashOn &&
                     [top[@"held"] doubleValue] < kBlinkFor;
     return blinkOff ? RingDark : st;
@@ -166,11 +166,11 @@ NSString *PickLabel(NSArray<NSDictionary *> *sessions, NSString *picked) {
 }
 
 // What the ring says while the keys take turns: the session on that number, or
-// dark when there is none or it is doing nothing.
+// white when there is none or it is doing nothing.
 NSString *CarouselState(NSArray<NSDictionary *> *sessions, NSUInteger slot) {
     for (NSDictionary *s in BusySessions(sessions))
         if ([s[@"slot"] unsignedIntegerValue] == slot) return s[@"effective"];
-    return RingDark;
+    return RingIdle;
 }
 
 // Ask for a new name for one light. Called from both right-click menus.

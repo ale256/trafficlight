@@ -20,8 +20,8 @@
 @property (nonatomic, readonly) BOOL carouselPlaying;
 /// One click of the knob: +1 clockwise, -1 the other way.
 @property (nonatomic, copy) void (^onTurn)(NSInteger step);
-/// A state name, RingDark for the off half of a blink, or nil to give the ring
-/// back the lighting it had before.
+/// A state name, RingIdle for nothing to report, RingDark for the off half of a
+/// blink, or nil to give the ring back the lighting it had before.
 - (void)show:(NSString *)state;
 /// The lights under the keys: cyan while the number pad is a control surface,
 /// your own otherwise. Independent of `enabled`.
@@ -34,8 +34,9 @@
 @end
 
 extern NSString *const RingDark;
+extern NSString *const RingIdle;   // white: on, with nothing to say
 
-/// One digit's turn in the carousel: four frames of 200 ms, the last one dark.
+/// One digit's turn in the carousel: four frames of 250 ms, the last one dark.
 extern const NSTimeInterval kCarouselBeat;
 /// The packets that store the carousel animation in the keyboard. Exposed for the test.
 extern NSArray<NSData *> *CarouselAnimation(const Keyboard *keyboard);

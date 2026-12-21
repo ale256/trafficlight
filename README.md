@@ -143,9 +143,9 @@ Turn the light ring around the knob on under **Keyboard light ring**.
 
 The ring shows one colour for everything, so it shows the most urgent one: red
 over purple over yellow over green, with the same six-second blink on a fresh
-finish. When nothing is busy it goes back to whatever lighting you had, and so
-it does when you turn this off or quit. No lighting is saved to the keyboard, so
-replugging it gets yours back.
+finish. When nothing is busy it is white, so you can tell it is on. It goes back
+to whatever lighting you had when you turn this off or quit. No lighting is saved
+to the keyboard, so replugging it gets yours back.
 
 **Knob switches lights**, the item below it, turns the knob from volume into a
 selector. Each click moves to the next busy light: the ring dips and takes its
@@ -161,8 +161,8 @@ sends F18 and F19, and TrafficLight takes those two keys while this is on.
 
 **Number keys take turns with the ring** goes with the number pad below. While
 the pad opens sessions, its digits blink white one after another on cyan keys,
-about 0.8 s each, and the ring shows each number's session as its key blinks:
-red, purple, yellow or green, dark for a number with nothing busy on it. Turn the
+a second each, like a resting heart, and the ring shows each number's session as its key blinks:
+red, purple, yellow or green, white for a number with nothing busy on it. Turn the
 knob or press a digit and the ring stays on that one for five seconds. The
 blinking is an animation stored in the keyboard, written once the first time
 this is used: it replaces any custom animation you had stored there, and is never

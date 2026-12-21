@@ -137,9 +137,11 @@ int main(void) { @autoreleasepool {
     expect(@"the ring blinks a fresh finish",
            RingState(fixture(@[@"done", @"running"]), NO), RingDark);
     expect(@"then holds it", RingState(aged(@[@"done"], 60), NO), @"done");
-    expect(@"nothing busy gives the ring back",
-           RingState(fixture(@[@"idle", @"stale"]), YES) ?: @"nil", @"nil");
-    expect(@"so does nothing at all", RingState(@[], YES) ?: @"nil", @"nil");
+    expect(@"nothing busy is white, not dark",
+           RingState(fixture(@[@"idle", @"stale"]), YES), RingIdle);
+    expect(@"so is nothing at all", RingState(@[], YES), RingIdle);
+    const uint8_t *white = RingReports(2, RingIdle)[1].bytes;
+    expect(@"white is no saturation", [NSString stringWithFormat:@"%d %d", white[3], white[4]], @"0 0");
     const Keyboard *atm = KeyboardFor(0x6212, 0x0210);
     const uint8_t *lit = RingReports(atm->ringChannel, @"waiting").lastObject.bytes;
     expect(@"the ring is lit, but gently",
@@ -264,14 +266,16 @@ int main(void) { @autoreleasepool {
     expect(@"then cyan while 2 has a turn", light(4, 9, 0), @"00ffff");
     expect(@"2 is white in its turn",     light(4, 8, 7), @"ffffff");
     const uint8_t *last = anim.lastObject.bytes;
+    expect(@"a second a digit, like a resting heart",
+           [NSString stringWithFormat:@"%d ms x 4", ((const uint8_t *)anim[0].bytes)[5]], @"250 ms x 4");
     expect(@"the last packet ends it",    [NSString stringWithFormat:@"%d %d %d", last[2], last[3], last[6]], @"35 255 6");
 
     NSArray *numbered = @[@{@"effective": @"waiting", @"slot": @1}, @{@"effective": @"running", @"slot": @3},
                           @{@"effective": @"idle", @"slot": @2}];
     expect(@"the ring shows 1's state",   CarouselState(numbered, 1), @"waiting");
     expect(@"and 3's",                    CarouselState(numbered, 3), @"running");
-    expect(@"an idle one is dark",        CarouselState(numbered, 2), RingDark);
-    expect(@"an empty number is dark",    CarouselState(numbered, 9), RingDark);
+    expect(@"an idle one is white",       CarouselState(numbered, 2), RingIdle);
+    expect(@"an empty number is white",   CarouselState(numbered, 9), RingIdle);
 
     printf("\n%s\n", failures ? [[NSString stringWithFormat:@"%d FAILED", failures] UTF8String]
                               : "all passed");
