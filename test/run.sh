@@ -6,6 +6,7 @@ mkdir -p build
 # supply its own entry point and link against the real logic.
 clang -fobjc-arc -c -Dmain=trafficlight_unused_main -o build/trafficlight_lib.o src/trafficlight.m
 clang -fobjc-arc -c -o build/hud.o src/hud.m
+clang -fobjc-arc -c -o build/approval.o src/approval.m
 clang -fobjc-arc -c -o build/ring.o src/ring.m
 clang -fobjc-arc -c -o build/pad.o src/pad.m
 clang -fobjc-arc -c -o build/deck.o src/deck.m
@@ -15,7 +16,7 @@ clang -fobjc-arc -c -o build/session.o src/session.m
 clang -fobjc-arc -c -o build/strings.o src/strings.m
 clang -fobjc-arc -c -o build/title_test.o test/title_test.m
 clang -fobjc-arc -framework AppKit -framework Foundation -framework IOKit -framework Carbon \
-      -o build/title_test build/trafficlight_lib.o build/hud.o build/ring.o build/pad.o build/deck.o build/hive.o build/keyboards.o build/session.o \
+      -o build/title_test build/trafficlight_lib.o build/hud.o build/approval.o build/ring.o build/pad.o build/deck.o build/hive.o build/keyboards.o build/session.o \
          build/strings.o build/title_test.o
 ./build/title_test
 

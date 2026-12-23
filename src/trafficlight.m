@@ -11,6 +11,7 @@
 // go in a sidecar of its own), so a wedged agent can't wedge the UI.
 
 #import <AppKit/AppKit.h>
+#import "approval.h"
 #import "deck.h"
 #import "hud.h"
 #import "pad.h"
@@ -354,7 +355,7 @@ NSArray *WithApprovals(NSArray *sessions, NSDictionary *pending) {
     __weak Controller *weak = self;
     self.ring.onTurn = ^(NSInteger step) { [weak turn:step]; };
     self.pad = [[Pad alloc] init];
-    if ((self.ring.pageEnabled || [NSRunningApplication runningApplicationsWithBundleIdentifier:@"com.openai.codex"].count) && !AXIsProcessTrusted()) PagingAccess(YES);
+    if ((self.ring.pageEnabled || [NSRunningApplication runningApplicationsWithBundleIdentifier:@"com.openai.codex"].count) && !AXIsProcessTrusted()) Accessibility(YES);
     self.pad.onModeChange = ^{ weak.pendingDismiss = nil; [weak tick]; };
     self.pad.onKey = ^(NSString *key) { [weak padKey:key]; };
     self.deck = [[Deck alloc] init];

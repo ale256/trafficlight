@@ -353,7 +353,8 @@ Two pieces, deliberately not talking to each other directly:
   could call it (see below); even there it spawns the reporter rather than
   writing the record itself. [`src/ring.m`](src/ring.m) is the keyboard ring,
   spoken to over USB in VIA's raw HID protocol, with no driver;
-  [`src/pad.m`](src/pad.m) is the number pad and what its keys open;
+  [`src/approval.m`](src/approval.m) finds the Codex conversations that wait for an
+  approval; [`src/pad.m`](src/pad.m) is the number pad and what its keys open;
   [`src/deck.m`](src/deck.m) is the agent keys, in the Codex Micro's protocol, and
   [`src/hive.m`](src/hive.m) the MADE90's other lights, in that of its configurator.
 

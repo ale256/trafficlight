@@ -293,7 +293,8 @@ TL_LANG=zh ~/Applications/TrafficLight.app/Contents/MacOS/trafficlight
   界面，杀掉任何一边另一边照常工作。它唯一主动发起的动作是每三秒跑一次
   `tl cursor`，因为 Cursor 没有任何 hook 能调到我们（见下文）；即便如此，它也是去
   拉起上报程序，而不是自己写记录。[`src/ring.m`](src/ring.m) 管键盘灯环，通过 USB
-  走 VIA 的 raw HID 协议，不需要驱动；[`src/pad.m`](src/pad.m) 管小键盘和每个键打开
+  走 VIA 的 raw HID 协议，不需要驱动；[`src/approval.m`](src/approval.m) 找出
+  正在等批准的 Codex 对话；[`src/pad.m`](src/pad.m) 管小键盘和每个键打开
   什么；[`src/deck.m`](src/deck.m) 管 Codex 键，走 Codex Micro 的协议；
   [`src/hive.m`](src/hive.m) 管 MADE90 其余的灯，走它自家驱动 Hive 的协议。
 

@@ -23,10 +23,6 @@ extern NSDictionary<NSString *, NSNumber *> *AssignSlots(NSDictionary<NSString *
 /// session is known to the desktop app by an id of its own.
 extern NSURL *SessionLink(NSDictionary *session, NSString *desktopID);
 
-extern BOOL ApprovalButtons(NSSet *buttons);
-extern NSSet *CodexApprovals(NSArray *sessions);
-extern NSString *ApprovalMatch(NSArray *fields, NSArray *sessions);
-extern BOOL PagingAccess(BOOL prompt);
 extern void OpenSession(NSDictionary *session, BOOL paging);
 extern void OpenApp(NSString *agent);
 /// "claude", "codex" or "cursor" for the app with this bundle id, else nil.

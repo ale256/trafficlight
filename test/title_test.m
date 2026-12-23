@@ -8,6 +8,7 @@ extern void ScrollDetent(BOOL clockwise, void (^emit)(CGKeyCode, BOOL));
 #import "../src/hive.h"
 #import "../src/hud.h"
 #import "../src/ring.h"
+#import "../src/approval.h"
 #import "../src/pad.h"
 #import "../src/keyboards.h"
 
@@ -53,7 +54,6 @@ static NSArray *aged(NSArray<NSString *> *states, NSTimeInterval age) {
 
 static NSArray *fixture(NSArray<NSString *> *states) { return aged(states, 1); }
 
-extern BOOL IsTranscript(NSArray *, NSString *, NSString *);
 int main(void) { @autoreleasepool {
     expect(@"focus transcript", IsTranscript(@[@"thread-scroll-container"],nil,@"AXGroup") ? @"yes":@"no", @"yes");
     expect(@"localized transcript", IsTranscript(nil,@"对话",@"AXGroup") ? @"yes":@"no", @"yes");
