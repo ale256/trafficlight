@@ -457,9 +457,9 @@ int main(void) { @autoreleasepool {
            HiveSettings(nil, YES, dark, (HiveLight){ 100, 100, 20 })[3]] ? @"yes" : @"no", @"yes");
     expect(@"dark keys are left alone", calm[5], @"06a7:-");
     expect(@"7, 8 and 9 share a colour", settings(NO, @[@"running", @"running", @"running"])[5],
-           @"06a7:010100ff006400000000000000800300000000000000000000");
+           @"06a7:010100ff006400000000000000000000008003000000000000");
     expect(@"so the urgent one gets it", settings(NO, @[@"running", @"waiting", @"idle"])[5],
-           @"06a7:0101ff00006400000000000000000100000000000000000000");
+           @"06a7:0101ff00006400000000000000000000000001000000000000");
 
     // One brightness for all of it: backlight at 78 and big light at 10 when we came.
     NSString *(^turned)(int, int, int) = ^(int level, int set, int is) {
@@ -485,7 +485,7 @@ int main(void) { @autoreleasepool {
         [ahead addObject:[NSString stringWithFormat:@"%.0f", 100 * HiveKeys((HiveLight){ level.intValue, 78, 10 })]];
     expect(@"the keys stay ahead of the backlight", [ahead componentsJoinedByString:@" "], @"0 33 100 100 100 100");
     NSArray *night = HiveSettings(nil, NO, @[@"running", DeckDark, DeckDark], (HiveLight){ 15, 78, 22 });
-    expect(@"on the keys only when it is dark all over", hex(night[5][1]), @"010100ff003200000000000000800000000000000000000000");
+    expect(@"on the keys only when it is dark all over", hex(night[5][1]), @"010100ff003200000000000000000000008000000000000000");
     expect(@"and under all the others", [hex(half[6][1]) substringWithRange:NSMakeRange(8, 2)], @"27");
     NSArray *most = HiveSettings(nil, NO, @[@"running", DeckDark, DeckDark], (HiveLight){ 150, 78, 10 });
     expect(@"no more than full for the keys and the backlight",
@@ -509,6 +509,28 @@ int main(void) { @autoreleasepool {
     expect(@"not one to something else", HiveAnswer(0x06A6, [NSData dataWithBytes:answer length:64]) ? @"yes" : @"no", @"no");
     answer[9] = 1;
     expect(@"nor a damaged one", HiveAnswer(0x06B1, [NSData dataWithBytes:answer length:64]) ? @"yes" : @"no", @"no");
+
+    // A press of the left-hand knob, told from a turn: recorded on the keyboard.
+    NSData *spun = bytes(@"08250a0000001bc803000200011500003232"), *pushed = HiveReport(0x0825, bytes(@"0300020001164d003232"));
+    expect(@"a turn is not a press", HivePressed(spun, 0x15) ? @"yes" : @"no", @"no");
+    expect(@"a press brings another effect", HivePressed(pushed, 0x15) ? @"yes" : @"no", @"yes");
+    expect(@"an answer is not one either", HivePressed(HiveReport(0x0631, bytes(@"0000")), 0x15) ? @"yes" : @"no", @"no");
+    NSString *(^heart)(double, int) = ^(double t, int level) {
+        NSData *p = HiveHeart(t, (HiveLight){ level, 78, 10 });
+        int keys = 0;
+        for (NSUInteger i = 12; i < p.length; i++) keys += __builtin_popcount(((const uint8_t *)p.bytes)[i]);
+        return p ? [NSString stringWithFormat:@"%@ %d", [hex(p) substringToIndex:12], keys] : @"-";
+    };
+    expect(@"the heart is red", heart(0.15, 40), @"0101ff000064 20");
+    expect(@"in its place", [hex(HiveHeart(0.15, (HiveLight){ 40, 78, 10 })) substringFromIndex:12], @"00000000000000006003801f003e0078000200");
+    NSMutableArray *beats = [NSMutableArray array];
+    for (NSNumber *t in @[@0, @0.15, @0.999, @1.15, @1.999, @2.15])
+        [beats addObject:@(((const uint8_t *)HiveHeart(t.doubleValue, (HiveLight){ 100, 78, 10 }).bytes)[5])];
+    expect(@"it beats twice and swells", [beats componentsJoinedByString:@" "], @"0 100 15 100 15 94");
+    expect(@"and is no light in the dark", heart(0.15, 0), @"0101ff000000 20");
+    expect(@"it is still red on its way", [heart(2.65, 40) substringToIndex:12], @"0101ff00004b");
+    expect(@"and off the keyboard at the end", heart(3.2999, 40), @"0101ff000032 0");
+    expect(@"and is gone", heart(3.31, 40), @"-");
 
     // Cut up, sent, and put together again.
     NSArray<NSData *> *parts = DeckReports(DeckKeysMessage(@[@"running", @"waiting"], 1, 0, 1), 7);

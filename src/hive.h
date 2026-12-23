@@ -32,6 +32,14 @@ extern double HiveKeys(HiveLight l);
 /// The knob was turned: the big light is at `is`, and we had set it to `set`.
 extern HiveLight HiveTurn(HiveLight l, int set, int is);
 
+/// A press of that knob makes a heart on the keys, which beats twice, grows outwards and is
+/// gone. What it looks like after so many seconds, as the payload that sets one colour over
+/// some of the keys; nil when it is over.
+extern NSData *HiveHeart(NSTimeInterval since, HiveLight light);
+/// Whether the keyboard says that the knob was pressed. It says the same when the knob is
+/// turned, but a press also moves the big light on from the effect we had set.
+extern BOOL HivePressed(NSData *report, uint8_t effect);
+
 /// The protocol, without a keyboard. Exposed for the test.
 /// Everything we set, in the order to send it, each {command, payload}. The payload is
 /// null where it makes no difference: for the flash when there is none, for the keys
