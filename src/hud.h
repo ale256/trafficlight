@@ -8,9 +8,6 @@
 @property (nonatomic, weak) id menuTarget;
 @property (nonatomic) BOOL visible;        // persisted across restarts
 @property (nonatomic) BOOL hideWhenEmpty;  // persisted; auto-hide when nothing is busy
-/// The session the keyboard's ring is showing, by id: its row is filled with its
-/// colour, so the panel says which one the ring means. nil for none.
-@property (nonatomic, copy) NSString *litID;
 - (void)updateWithSessions:(NSArray<NSDictionary *> *)sessions flashOn:(BOOL)flashOn;
 @end
 

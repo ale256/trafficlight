@@ -11,16 +11,13 @@
 // go in a sidecar of its own), so a wedged agent can't wedge the UI.
 
 #import <AppKit/AppKit.h>
+#import "approval.h"
 #import "hud.h"
-#import "pad.h"
-#import "ring.h"
 #import "session.h"
 #import "strings.h"
 
 static const NSTimeInterval kBlinkFor    = 6;        // a fresh finish blinks this long, then holds
 static const NSTimeInterval kPruneAfter  = 12 * 3600;// delete the file outright
-static const NSTimeInterval kRingFlashFor = 3;       // the ring's flash for a fresh finish
-static const NSTimeInterval kPickFor     = 5;        // how long a light picked with the knob stays picked
 static const NSUInteger     kMaxDots     = 8;        // beyond this, collapse into +N
 
 // An empty name means "back to the directory name".
@@ -120,79 +117,11 @@ NSString *BarTitle(NSArray<NSDictionary *> *sessions, BOOL flashOn) {
         BOOL blinkOff = [st isEqualToString:@"done"] && !flashOn &&
                         [s[@"held"] doubleValue] < kBlinkFor;
         [dots appendString:blinkOff ? @"⚪" : Glyph(st)];
-        if (s[@"slot"]) [dots appendFormat:@"%@ ", s[@"slot"]];   // the key that opens it
     }];
     if (busy.count > fit.count)
         [dots appendFormat:@"+%lu", (unsigned long)(busy.count - fit.count)];
     if (dots.length == 0) [dots appendString:sessions.count ? @"⚪" : @"○"];
     return dots;
-}
-
-// What a single light has to say for all of them: the most urgent session, with
-// the same blink its dot has. White when nothing is busy.
-NSString *RingState(NSArray<NSDictionary *> *sessions, BOOL flashOn) {
-    NSDictionary *top = sessions.firstObject;   // sorted by urgency, freshest first
-    NSString *st = top[@"effective"];
-    if (!st || Rank(st) > Rank(@"running")) return RingIdle;
-    BOOL blinkOff = [st isEqualToString:@"done"] && !flashOn &&
-                    [top[@"held"] doubleValue] < kBlinkFor;
-    return blinkOff ? RingDark : st;
-}
-
-// Turning the knob steps through the busy lights, in the order of their dots and
-// round again. It starts from the most urgent, because that is the one the ring
-// is already showing.
-NSString *NextPick(NSArray<NSDictionary *> *sessions, NSString *picked, NSInteger step) {
-    NSArray<NSDictionary *> *busy = BusySessions(sessions);
-    if (!busy.count) return nil;
-    NSUInteger at = picked ? [[busy valueForKey:@"id"] indexOfObject:picked] : 0;
-    if (at == NSNotFound) at = 0;
-    NSInteger n = (NSInteger)busy.count;
-    return busy[(NSUInteger)((((NSInteger)at + step) % n + n) % n)][@"id"];
-}
-
-// A colour alone cannot say which of three greens you are on, so the menu bar
-// names it. Empty once the light you picked is gone.
-NSString *PickLabel(NSArray<NSDictionary *> *sessions, NSString *picked) {
-    NSArray<NSDictionary *> *busy = BusySessions(sessions);
-    NSUInteger at = picked ? [[busy valueForKey:@"id"] indexOfObject:picked] : NSNotFound;
-    if (at == NSNotFound) return @"";
-    NSString *name = DisplayName(busy[at]);
-    if (name.length > 20) {
-        NSRange keep = [name rangeOfComposedCharacterSequencesForRange:NSMakeRange(0, 19)];
-        name = [[name substringWithRange:keep] stringByAppendingString:@"…"];
-    }
-    return [NSString stringWithFormat:@"  %@ %lu/%lu", name,
-            (unsigned long)at + 1, (unsigned long)busy.count];
-}
-
-// What the ring shows, four times a second. It takes the busy sessions in turn,
-// a second each, in the order of their dots, dark for the last quarter of each so
-// two greens in a row read as two. A fresh finish interrupts: the ring flashes
-// white for three seconds, then the finish takes its turn in yellow like the rest. A light you turned the knob to
-// holds the ring, and with nothing busy it is white.
-static BOOL FreshFinish(NSDictionary *s) {
-    return [s[@"effective"] isEqualToString:@"done"] && [s[@"held"] doubleValue] < kRingFlashFor;
-}
-
-// Which session that is. Enter opens it, so the key always means what you see.
-NSDictionary *RingSession(NSArray<NSDictionary *> *sessions, NSString *picked, NSUInteger quarter) {
-    for (NSDictionary *s in sessions) if (picked && [s[@"id"] isEqual:picked]) return s;
-    NSArray<NSDictionary *> *busy = BusySessions(sessions);
-    for (NSDictionary *s in busy)
-        if ([s[@"agent"] isEqual:@"codex"] && [s[@"effective"] isEqual:@"waiting"]) return s;
-    for (NSDictionary *s in busy) if (FreshFinish(s)) return s;
-    return busy.count ? busy[quarter / 4 % busy.count] : nil;
-}
-
-NSString *RingNow(NSArray<NSDictionary *> *sessions, NSString *picked, NSUInteger quarter) {
-    NSDictionary *s = RingSession(sessions, picked, quarter);
-    if (!s) return RingIdle;
-    if (picked && [s[@"id"] isEqual:picked]) return RingState(@[s], quarter / 2 % 2 == 0);
-    if ([s[@"agent"] isEqual:@"codex"] && [s[@"effective"] isEqual:@"waiting"]) return @"waiting";
-    if (FreshFinish(s)) return quarter % 2 ? RingDark : RingIdle;
-    if (BusySessions(sessions).count > 1 && quarter % 4 == 3) return RingDark;
-    return s[@"effective"];
 }
 
 // Ask for a new name for one light. Called from both right-click menus.
@@ -221,12 +150,6 @@ void PromptRename(NSString *path, NSString *defaultName, NSString *currentName) 
                               NSCharacterSet.whitespaceAndNewlineCharacterSet]);
 }
 
-// Only confirm the exact light that was shown in the prompt.
-BOOL ConfirmDismiss(NSDictionary *pending, NSDictionary *current, NSTimeInterval elapsed) {
-    return elapsed >= 0 && elapsed < 3 && [pending[@"id"] isEqual:current[@"id"]] &&
-           [(pending[@"codexTurn"] ?: @"") isEqual:(current[@"codexTurn"] ?: @"")];
-}
-
 // Only overlay matching live turns. A late UI scan must never turn a finished
 // conversation red or carry an old prompt into another turn.
 NSArray *WithApprovals(NSArray *sessions, NSDictionary *pending) {
@@ -247,21 +170,11 @@ NSArray *WithApprovals(NSArray *sessions, NSDictionary *pending) {
 @property (nonatomic, strong) NSStatusItem *item;
 @property (nonatomic, strong) NSArray<NSDictionary *> *sessions;
 @property (nonatomic, strong) HUD *hud;
-@property (nonatomic, strong) Ring *ring;
-@property (nonatomic, strong) Pad *pad;
 @property (nonatomic) BOOL flashOn;
 @property (nonatomic) BOOL checkingApprovals;
 @property (nonatomic) double nextApprovalScan;
 @property (nonatomic, copy) NSDictionary *approvals;
 @property (nonatomic) BOOL unidentifiedApproval;
-@property (nonatomic, copy) NSDictionary *pendingDismiss;
-@property (nonatomic, strong) NSDate *askedAt;
-@property (nonatomic, strong) NSPanel *dismissPanel;
-@property (nonatomic, copy) NSString *picked;   // the light the knob is on, by id
-@property (nonatomic, strong) NSDate *pickedAt;
-@property (nonatomic, strong) NSTimer *quarters;   // the ring's clock
-@property (nonatomic) NSUInteger quarter;
-@property (nonatomic) BOOL dipping;   // the ring is dark for a moment after a turn of the knob
 @end
 
 @implementation Controller
@@ -275,19 +188,8 @@ NSArray *WithApprovals(NSArray *sessions, NSDictionary *pending) {
     self.item.button.font = [NSFont systemFontOfSize:11];
     self.hud = [[HUD alloc] init];
     self.hud.menuTarget = self;
-    self.ring = [[Ring alloc] init];
-    __weak Controller *weak = self;
-    self.ring.onTurn = ^(NSInteger step) { [weak turn:step]; };
-    self.pad = [[Pad alloc] init];
-    if ((self.ring.pageEnabled || [NSRunningApplication runningApplicationsWithBundleIdentifier:@"com.openai.codex"].count) && !AXIsProcessTrusted()) PagingAccess(YES);
-    self.pad.onModeChange = ^{ weak.pendingDismiss = nil; [weak tick]; };
-    self.pad.onKey = ^(NSString *key) { [weak padKey:key]; };
-    [NSNotificationCenter.defaultCenter addObserver:self selector:@selector(willQuit)
-                                               name:NSApplicationWillTerminateNotification object:nil];
+    if ([NSRunningApplication runningApplicationsWithBundleIdentifier:@"com.openai.codex"].count) Accessibility(YES);
     [self tick];
-    self.quarters = [NSTimer timerWithTimeInterval:0.25 target:self selector:@selector(nextQuarter)
-                                          userInfo:nil repeats:YES];
-    [NSRunLoop.mainRunLoop addTimer:self.quarters forMode:NSRunLoopCommonModes];
     [NSTimer scheduledTimerWithTimeInterval:0.5 target:self
                                    selector:@selector(tick) userInfo:nil repeats:YES];
     return self;
@@ -305,27 +207,6 @@ NSArray *WithApprovals(NSArray *sessions, NSDictionary *pending) {
     task.standardOutput = NSFileHandle.fileHandleWithNullDevice;
     task.standardError = NSFileHandle.fileHandleWithNullDevice;
     [task launchAndReturnError:NULL];
-}
-
-// LoadSessions, plus the number each light answers to while the pad is ours. The
-// numbers are kept up in number mode too, so switching back finds them unmoved.
-- (NSArray<NSDictionary *> *)numberedSessions {
-    NSArray<NSDictionary *> *sessions = LoadSessions();
-    sessions = WithApprovals(sessions, self.approvals);
-    if (!self.pad.enabled) return sessions;
-    NSUserDefaults *d = NSUserDefaults.standardUserDefaults;
-    NSDictionary *old = [d dictionaryForKey:@"padSlots"], *slots = AssignSlots(old, sessions);
-    if (![slots isEqual:old]) [d setObject:slots forKey:@"padSlots"];
-    // "key" is for the panel, which always says which digit opens a row; "slot"
-    // only while the digits do open rows, for the menu bar and the keys themselves.
-    NSMutableArray *out = [NSMutableArray array];
-    for (NSDictionary *s in sessions) {
-        NSMutableDictionary *m = [s mutableCopy];
-        m[@"key"] = slots[s[@"id"]];
-        if (self.pad.active) m[@"slot"] = slots[s[@"id"]];
-        [out addObject:m];
-    }
-    return out;
 }
 
 - (void)checkApprovals {
@@ -358,164 +239,15 @@ NSArray *WithApprovals(NSArray *sessions, NSDictionary *pending) {
 - (void)tick {
     [self pollAgents];
     self.flashOn = !self.flashOn;
-    self.sessions = [self numberedSessions];
+    self.sessions = WithApprovals(LoadSessions(), self.approvals);
     [self checkApprovals];
-    [self.ring showPadMode:self.pad.active];
-    if (self.pendingDismiss && !ConfirmDismiss(self.pendingDismiss,
-            RingSession(self.sessions, self.picked, self.quarter), -self.askedAt.timeIntervalSinceNow))
-        self.pendingDismiss = nil;
-    if (-self.pickedAt.timeIntervalSinceNow > kPickFor) self.picked = nil;
+    NSString *title = BarTitle(self.sessions, self.flashOn);
+    self.item.button.title = self.unidentifiedApproval ? [@"🔴 Codex " stringByAppendingString:title] : title;
     [self.hud updateWithSessions:self.sessions flashOn:self.flashOn];
-    [self showLights];
-}
-
-- (void)showLights {
-    self.item.button.title = [NSString stringWithFormat:@"%@%@%@", self.pad.active ? @"⌨ " : @"",
-                              BarTitle(self.sessions, self.flashOn),
-                              PickLabel(self.sessions, self.picked)];
-    if (self.unidentifiedApproval)
-        self.item.button.title = [@"🔴 Codex " stringByAppendingString:self.item.button.title];
-    if (self.pendingDismiss) {
-        NSString *name = DisplayName(self.pendingDismiss);
-        if (name.length > 16) name = [[name substringWithRange:
-            [name rangeOfComposedCharacterSequencesForRange:NSMakeRange(0, 15)]] stringByAppendingString:@"…"];
-        self.item.button.title = [NSString stringWithFormat:TLStr(@"Dismiss %@? Press . again"), name];
-    } else if (self.dismissPanel) {
-        [self.dismissPanel orderOut:nil];
-        self.dismissPanel = nil;
-    }
-    [self showRing];
-}
-
-- (void)nextQuarter {
-    self.quarter++;
-    [self showRing];
-}
-
-// The ring, and the panel's row for whatever it is showing.
-- (void)showRing {
-    if (self.unidentifiedApproval && !self.picked) {
-        self.hud.litID = nil;
-        [self.ring show:@"waiting"];
-        return;
-    }
-    BOOL ringOn = self.ring.connected && self.ring.hasRing && self.ring.enabled;
-    self.hud.litID = ringOn ? RingSession(self.sessions, self.picked, self.quarter)[@"id"] : nil;
-    if (!self.dipping) [self.ring show:RingNow(self.sessions, self.picked, self.quarter)];
-}
-
-// One click of the knob. The ring dips dark first: going from one green light to
-// the next would otherwise look like nothing happened.
-- (void)turn:(NSInteger)step {
-    self.pendingDismiss = nil;
-    self.picked = NextPick(self.sessions, self.picked, step);
-    self.pickedAt = [NSDate date];
-    [self showLights];
-    if (!self.picked) return;
-    self.dipping = YES;
-    [self.ring show:RingDark];
-    dispatch_after(dispatch_time(DISPATCH_TIME_NOW, 100 * NSEC_PER_MSEC),
-                   dispatch_get_main_queue(), ^{ self.dipping = NO; [self showLights]; });
-}
-
-// Show the question on the display in use, even when the menu bar is hidden.
-- (void)askToDismiss:(NSDictionary *)target {
-    NSPanel *panel = [[NSPanel alloc] initWithContentRect:NSMakeRect(0, 0, 376, 116)
-        styleMask:NSWindowStyleMaskBorderless | NSWindowStyleMaskNonactivatingPanel
-        backing:NSBackingStoreBuffered defer:NO];
-    panel.opaque = NO;
-    panel.backgroundColor = NSColor.clearColor;
-    panel.hasShadow = YES;
-    panel.hidesOnDeactivate = NO;
-    panel.ignoresMouseEvents = YES;
-    panel.level = NSStatusWindowLevel;
-    panel.collectionBehavior = NSWindowCollectionBehaviorCanJoinAllSpaces |
-        NSWindowCollectionBehaviorFullScreenAuxiliary | NSWindowCollectionBehaviorIgnoresCycle;
-    NSVisualEffectView *box = [[NSVisualEffectView alloc] initWithFrame:panel.contentView.bounds];
-    box.material = NSVisualEffectMaterialHUDWindow;
-    box.state = NSVisualEffectStateActive;
-    box.wantsLayer = YES;
-    box.layer.cornerRadius = 16;
-    box.layer.masksToBounds = YES;
-    panel.contentView = box;
-    NSArray *lines = @[TLStr(@"Dismiss this light?"), DisplayName(target),
-                       TLStr(@"Press keypad . again within 3 seconds to confirm")];
-    for (NSUInteger i = 0; i < lines.count; i++) {
-        NSTextField *label = [NSTextField labelWithString:lines[i]];
-        label.frame = NSMakeRect(16, 78 - 30 * i, 344, 22);
-        label.alignment = NSTextAlignmentCenter;
-        label.lineBreakMode = NSLineBreakByTruncatingTail;
-        label.maximumNumberOfLines = 1;
-        label.font = [NSFont systemFontOfSize:i == 1 ? 17 : 13
-                                      weight:i == 1 ? NSFontWeightSemibold : NSFontWeightMedium];
-        [box addSubview:label];
-    }
-    NSScreen *screen = NSScreen.mainScreen;
-    for (NSScreen *s in NSScreen.screens)
-        if (NSPointInRect(NSEvent.mouseLocation, s.frame)) { screen = s; break; }
-    NSRect area = screen.visibleFrame;
-    [panel setFrameOrigin:NSMakePoint(NSMidX(area) - 188, NSMidY(area) - 58)];
-    [self.dismissPanel orderOut:nil];
-    self.dismissPanel = panel;
-    [panel orderFrontRegardless];
-    self.pickedAt = self.askedAt = [NSDate date];
-    dispatch_after(dispatch_time(DISPATCH_TIME_NOW, 3 * NSEC_PER_SEC), dispatch_get_main_queue(), ^{
-        if (self.dismissPanel != panel) return;
-        self.pendingDismiss = nil;
-        [self showLights];
-    });
-}
-
-// Enter opens what the ring is showing right now; 0 always opens the most
-// urgent one.
-- (void)padKey:(NSString *)key {
-    // An unassigned approval indicator has no safe dismissal or Enter target.
-    if (self.unidentifiedApproval && !self.picked && ([key isEqual:@"."] || [key isEqual:@"enter"])) {
-        if ([key isEqual:@"enter"]) OpenApp(@"codex"); else NSBeep();
-        return;
-    }
-    if ([key isEqual:@"."]) {
-        NSDictionary *target = RingSession(self.sessions, self.picked, self.quarter);
-        if (!target) { self.pendingDismiss = nil; [self showLights]; NSBeep(); return; }
-        if (self.dismissPanel.isVisible && ConfirmDismiss(self.pendingDismiss, target, -self.askedAt.timeIntervalSinceNow)) {
-            // Re-read before removal in case a new turn arrived between UI ticks.
-            NSDictionary *current = RingSession(ReadSessions(), self.picked, self.quarter);
-            if (!ConfirmDismiss(self.pendingDismiss, current, -self.askedAt.timeIntervalSinceNow) ||
-                ![NSFileManager.defaultManager removeItemAtPath:current[@"path"] error:NULL]) NSBeep();
-            self.pendingDismiss = nil;
-            self.picked = nil;
-            [self tick];
-            return;
-        }
-        self.pendingDismiss = target;
-        self.picked = target[@"id"];
-        [self askToDismiss:target];
-        [self showLights];
-        return;
-    }
-    if (self.pendingDismiss) { self.pendingDismiss = nil; [self showLights]; }
-    if ([key isEqualToString:@"/"]) { OpenApp(@"claude"); return; }
-    if ([key isEqualToString:@"*"]) { OpenApp(@"codex");  return; }
-    if ([key isEqualToString:@"-"]) { OpenApp(@"cursor"); return; }
-    if ([key isEqualToString:@"+"]) { NewClaudeSession(); return; }
-
-    NSDictionary *target = nil;
-    if (key.integerValue > 0) {
-        for (NSDictionary *s in self.sessions)
-            if ([s[@"slot"] integerValue] == key.integerValue) target = s;
-    } else {
-        target = [key isEqualToString:@"enter"] ? RingSession(self.sessions, self.picked, self.quarter)
-                                                : BusySessions(self.sessions).firstObject;
-    }
-    if (!target) { NSBeep(); return; }
-    self.picked = target[@"id"];
-    self.pickedAt = [NSDate date];
-    [self showLights];
-    OpenSession(target, self.ring.pageEnabled && ![key isEqual:@"enter"]);
 }
 
 - (void)menuNeedsUpdate:(NSMenu *)menu {
-    self.sessions = [self numberedSessions];
+    self.sessions = WithApprovals(LoadSessions(), self.approvals);
     [menu removeAllItems];
 
     if (self.sessions.count == 0) {
@@ -523,9 +255,8 @@ NSArray *WithApprovals(NSArray *sessions, NSDictionary *pending) {
     }
     for (NSDictionary *s in self.sessions) {
         NSString *detail = [s[@"detail"] length] ? [@" · " stringByAppendingString:s[@"detail"]] : @"";
-        NSString *number = s[@"slot"] ? [NSString stringWithFormat:@"%@ · ", s[@"slot"]] : @"";
-        NSString *title = [NSString stringWithFormat:@"%@ %@%@ — %@ %@  [%@]%@",
-                           Glyph(s[@"effective"]), number, DisplayName(s),
+        NSString *title = [NSString stringWithFormat:@"%@ %@ — %@ %@  [%@]%@",
+                           Glyph(s[@"effective"]), DisplayName(s),
                            Label(s[@"effective"]), HumanAge([s[@"held"] doubleValue]),
                            s[@"agent"] ?: @"?", detail];
         NSMenuItem *mi = [[NSMenuItem alloc] initWithTitle:title
@@ -586,37 +317,6 @@ NSArray *WithApprovals(NSArray *sessions, NSDictionary *pending) {
     auto_.state = self.hud.hideWhenEmpty ? NSControlStateValueOn : NSControlStateValueOff;
     auto_.enabled = self.hud.visible;
     [menu addItem:auto_];
-    NSMenuItem *pad = [[NSMenuItem alloc] initWithTitle:TLStr(@"Number pad opens sessions (Num switches)")
-                                                 action:@selector(togglePad) keyEquivalent:@""];
-    pad.target = self;
-    pad.state = self.pad.enabled ? NSControlStateValueOn : NSControlStateValueOff;
-    [menu addItem:pad];
-    if (self.ring.connected) {
-        NSMenuItem *which = [[NSMenuItem alloc] initWithTitle:
-            [NSString stringWithFormat:TLStr(@"Keyboard: %@"), self.ring.keyboardName]
-            action:NULL keyEquivalent:@""];
-        which.enabled = NO;
-        [menu addItem:which];
-    }
-    if (self.ring.connected && self.ring.hasRing) {
-        NSMenuItem *ring = [[NSMenuItem alloc] initWithTitle:TLStr(@"Keyboard light ring")
-                                                      action:@selector(toggleRing) keyEquivalent:@""];
-        ring.target = self;
-        ring.state = self.ring.enabled ? NSControlStateValueOn : NSControlStateValueOff;
-        [menu addItem:ring];
-        if (self.ring.hasKnob) {
-        NSMenuItem *knob = [[NSMenuItem alloc] initWithTitle:TLStr(@"　Knob switches lights")
-                                                      action:@selector(toggleKnob) keyEquivalent:@""];
-        knob.target = self;
-        knob.state = self.ring.knobEnabled ? NSControlStateValueOn : NSControlStateValueOff;
-        knob.enabled = self.ring.enabled;
-        [menu addItem:knob];
-        NSMenuItem *pages = [menu addItemWithTitle:TLStr(@"　Knob scrolls in small steps")
-                                            action:@selector(togglePages) keyEquivalent:@""];
-        pages.target = self;
-        pages.state = self.ring.pageEnabled ? NSControlStateValueOn : NSControlStateValueOff;
-        }
-    }
 
     [menu addItem:NSMenuItem.separatorItem];
     NSMenuItem *clear = [[NSMenuItem alloc] initWithTitle:TLStr(@"Dismiss every light")
@@ -644,23 +344,6 @@ NSArray *WithApprovals(NSArray *sessions, NSDictionary *pending) {
     [self tick];
 }
 
-- (void)toggleRing {
-    self.ring.enabled = !self.ring.enabled;
-    [self tick];
-}
-
-- (void)togglePad { self.pad.enabled = !self.pad.enabled; }   // onModeChange redraws
-
-- (void)togglePages {
-    self.ring.pageEnabled = !self.ring.pageEnabled;
-    [self tick];
-}
-
-- (void)toggleKnob {
-    self.ring.knobEnabled = !self.ring.knobEnabled;
-    [self tick];
-}
-
 // Dismiss one light. A live session lights up again on its next hook, so this
 // clears the ones that have nothing more to say, not the ones still working.
 - (void)clearOne:(NSMenuItem *)sender {
@@ -683,8 +366,6 @@ NSArray *WithApprovals(NSArray *sessions, NSDictionary *pending) {
 
 - (void)quit { [NSApp terminate:nil]; }
 
-- (void)willQuit { [self.ring handBack]; }
-
 @end
 
 int main(int argc, const char *argv[]) { @autoreleasepool {
@@ -694,13 +375,6 @@ int main(int argc, const char *argv[]) { @autoreleasepool {
     [app setActivationPolicy:NSApplicationActivationPolicyAccessory];  // menu bar only, no Dock icon
     Controller *c = [[Controller alloc] init];
     (void)c;
-    // launchd and the installer stop us with SIGTERM, which would otherwise skip
-    // the clean exit and leave the keyboard wearing our colour.
-    signal(SIGTERM, SIG_IGN);
-    dispatch_source_t term = dispatch_source_create(DISPATCH_SOURCE_TYPE_SIGNAL, SIGTERM, 0,
-                                                    dispatch_get_main_queue());
-    dispatch_source_set_event_handler(term, ^{ [NSApp terminate:nil]; });
-    dispatch_resume(term);
     [app run];
     return 0;
 }}

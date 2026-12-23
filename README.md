@@ -110,9 +110,7 @@ six seconds so it catches your eye, then holds steady.
 A HUD panel that sits above every other window, on every Space, without ever
 taking focus. Toggle it from the menu bar under **Desktop panel**.
 
-- **Every row is its light**: a pale wash of its colour behind it. With the
-  keyboard ring on, the row the ring is showing is in its full colour, so you can
-  tell which session the ring means.
+- **Every row is its light**: a pale wash of its colour behind it.
 - **Drag** it from anywhere on the panel; the position sticks across restarts,
   and is reset if the screen it lived on gets unplugged.
 - **Grouped by app**: rows sit in one block per agent, each under its own
@@ -134,67 +132,6 @@ taking focus. Toggle it from the menu bar under **Desktop panel**.
   panel-wide items. The menu bar has the same per-session lists under
   **Dismiss one light** and **Rename one light**.
 - **Auto-hide when idle** hides the panel whenever nothing is busy.
-
-## The keyboard ring
-
-Some keyboards can be one more light. TrafficLight knows them by their USB id, so
-there is nothing to choose: plug one in and the menu bar names it, as in
-*Keyboard: Angry Miao ATM 98*, and offers what that keyboard has. Today that is
-the ATM 98; [`docs/keyboards`](docs/keyboards/README.md) says how to add another.
-
-Turn the light ring around the knob on under **Keyboard light ring**.
-
-The ring takes the busy sessions in turn, a second each, in the order of their
-dots, with a moment of dark between two so two greens in a row read as two; one
-busy session alone just stays lit. When a session finishes, the ring breaks off
-and flashes white for three seconds, and after that the finish takes its turn in
-yellow like the rest. When nothing is busy it is white, so you can tell it is on.
-It goes back to whatever lighting you had when you turn this off or quit. No lighting is saved
-to the keyboard, so replugging it gets yours back.
-
-**Knob switches lights**, the item below it, turns the knob from volume into a
-selector. Each click moves to the next busy light: the ring dips and takes its
-colour, and the menu bar shows its name and place, like `two 2/3`. Leave the knob
-alone for five seconds and the ring goes back to the most urgent. Fn and the knob
-keep doing what they did.
-
-That one *is* stored in the keyboard, because VIA has no other way to reassign a
-key. Volume is put back when you turn this off or quit, so do that before
-moving the keyboard to another computer; if you unplug it while this is on, the
-knob does nothing elsewhere until it has been back here. Underneath, the knob
-sends F16 and F17, and TrafficLight takes those two keys while this is on.
-
-**Knob scrolls in small steps** sends two Up or Down keystrokes per detent via F16/F17. Without macOS Accessibility access or if those hotkeys are unavailable, it falls back to one hardware arrow per detent. It replaces task switching and leaves Fn unchanged. Turn it off to restore volume.
-
-## The number pad
-
-Any keyboard's number pad can open sessions instead of typing digits. Turn it on
-from the menu bar under **Number pad opens sessions**; after that the **Num** key
-(*Clear* on an Apple keyboard) switches between the two, and the menu bar shows a
-`⌨` while the pad is not a number pad.
-
-| key | opens |
-|---|---|
-| `1`–`9` | the session with that number |
-| `0` | the most urgent one |
-| `.` | Dismiss the current light. Press once to see its name in a pop-up on the display under the pointer, then again within 3 seconds to confirm. The conversation stays intact. |
-| `Enter` | the one the ring is showing right now |
-| `/` `*` `-` | Claude, ChatGPT, Cursor |
-| `+` | a new Claude Code session |
-
-A session keeps its number for as long as it has a light, however the lights are
-sorted. The panel shows each row's number whenever this is on; the dots and the
-menu show them too while the mode is on.
-A session in the Claude or ChatGPT app opens at that conversation. Cursor has no
-link to one, so its app comes forward, and a Claude session running in a terminal
-can only beep.
-
-On an ATM 98 the lights under the keys breathe in cyan for as long as the mode is
-on, about fifteen breaths a minute like someone at rest, at full brightness;
-your own brightness comes back with the rest of your lighting. Nothing is written to the keyboard for any of this and
-no permission is needed: quit TrafficLight and the pad types digits.
-
-In small-step mode, opening a Codex chat with a number key also tries to focus the conversation for arrow-key scrolling. This optional step needs macOS Accessibility access for TrafficLight. It never clicks or moves the pointer.
 
 ## Naming a light
 
@@ -312,9 +249,8 @@ Two pieces, deliberately not talking to each other directly:
   UI, and killing either side leaves the other working. The one thing it
   initiates is `tl cursor`, every three seconds, because Cursor has no hook that
   could call it (see below); even there it spawns the reporter rather than
-  writing the record itself. [`src/ring.m`](src/ring.m) is the keyboard ring,
-  spoken to over USB in VIA's raw HID protocol, with no driver;
-  [`src/pad.m`](src/pad.m) is the number pad and what its keys open.
+  writing the record itself. [`src/approval.m`](src/approval.m) finds the Codex
+  conversations that wait for an approval.
 
 State is derived from which hook fired:
 
@@ -459,9 +395,8 @@ one record would only fight over the clock.
 
 Every three seconds TrafficLight reads thread names and latest turn states from
 `~/.codex/state_*.sqlite` and `thread_history_1.sqlite` in read-only mode.
-Running turns show green, completed turns yellow and failures purple. The ring
-and number pad use the same thread IDs as the menu. If the local history schema
-is unavailable, `notify` can still report completed turns.
+Running turns show green, completed turns yellow and failures purple. If the local
+history schema is unavailable, `notify` can still report completed turns.
 
 For live Codex turns, TrafficLight checks visible approval badges and permission buttons using macOS Accessibility. A matching conversation takes priority in red until the prompt clears. An unmatched permission card shows a general red Codex indicator. Hidden or unrecognized prompts may be missed. This check does not answer requests or save UI text.
 
@@ -490,7 +425,7 @@ make install   # same as ./install.sh
 
 [`test/title_test.m`](test/title_test.m) covers the bar-title logic (ordering,
 blink window, `+N` collapse, the idle-gets-no-dot rule), the name-or-directory
-fallback, the decay rules, and what the keyboard ring shows — the app object is compiled with its `main()`
+fallback, the decay rules, and Codex approvals — the app object is compiled with its `main()`
 renamed away so the test can link the real functions.
 [`test/turn_test.sh`](test/turn_test.sh) replays hook sequences against a scratch
 `TL_DIR` and checks the state machine, including that background work cannot
