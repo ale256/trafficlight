@@ -368,6 +368,7 @@ State is derived from which hook fired:
 | `PostToolUse` with an error in `tool_response` | 🟣 error |
 | `Notification` (permission prompt, idle nag) | 🔴 waiting |
 | `PreToolUse` for `AskUserQuestion` or `ExitPlanMode` | 🔴 waiting |
+| `PreToolUse` for the desktop app's own requests: an app, the screen, a site, a folder | 🔴 waiting |
 | `Stop`, `SubagentStop` after the turn, Codex `agent-turn-complete` | 🟡 finished |
 | `SessionEnd` | light removed |
 
@@ -376,6 +377,11 @@ A question is a red light the moment it is asked. The turn is still open while
 a minute away — but the agent cannot move, which is exactly what red means; the
 row shows the question itself. Your answer is the `PostToolUse` that turns it
 green again. A plan waiting for approval is the same light.
+
+So is the desktop app asking to control an app or the whole screen, to open a
+site in its browser, or to read a folder. Those tools put up their own dialog
+from inside the call, so Claude Code sees no permission prompt and never sends a
+`Notification`; `tl` knows them by name.
 
 The name on a row is read on every hook as well. Claude Code writes the title you
 see in the sidebar into the session's transcript as a `custom-title` line and

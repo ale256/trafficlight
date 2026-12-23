@@ -308,6 +308,7 @@ TL_LANG=zh ~/Applications/TrafficLight.app/Contents/MacOS/trafficlight
 | `PostToolUse` 且 `tool_response` 里有错误 | 🟣 出错 |
 | `Notification`（权限确认、闲置提醒） | 🔴 等你输入 |
 | `AskUserQuestion` 或 `ExitPlanMode` 的 `PreToolUse` | 🔴 等你输入 |
+| 桌面 app 自己的授权请求（控制某个 app、整个屏幕、网站、文件夹）的 `PreToolUse` | 🔴 等你输入 |
 | `Stop`、turn 结束后的 `SubagentStop`、Codex 的 `agent-turn-complete` | 🟡 刚完成 |
 | `SessionEnd` | 灯被移除 |
 
@@ -315,6 +316,10 @@ TL_LANG=zh ~/Applications/TrafficLight.app/Contents/MacOS/trafficlight
 不会有 `Stop`，闲置的 `Notification` 也要一分钟之后才来 —— 但 agent 已经动不了了，
 这正是红灯的意思；这一行会直接显示它问的问题。你的回答就是把它变回绿灯的那个
 `PostToolUse`。等待批准的计划是同一盏灯。
+
+桌面 app 请求控制某个 app 或整个屏幕、在它的浏览器里打开网站、读取某个文件夹时，也是
+同一盏灯。这些工具的授权框是在调用内部自己弹出来的，Claude Code 看不到权限确认，
+也就永远不会发 `Notification`；`tl` 靠名字认出它们。
 
 行上的名字也是每次 hook 都读一遍。Claude Code 会把你在侧边栏看到的标题以一行
 `custom-title` 写进这个 session 的 transcript，每轮重写一次；每次 hook 都带着

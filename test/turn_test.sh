@@ -279,6 +279,31 @@ printf '{"session_id":"q1","cwd":"/tmp/proj","tool_name":"Bash"}' \
   | "$TL" report --agent claude --event PreToolUse
 want "an ordinary tool call is green"     "$(get "$TL_DIR/claude-q1.json" state)"  running
 
+# The desktop app's own tools put up an approval dialog from inside the call, so
+# Claude Code never sees a permission prompt and sends no Notification at all.
+asks() {  # asks <tool> <tool_input>
+  printf '{"session_id":"a1","cwd":"/tmp/proj","tool_name":"%s","tool_input":%s}' "$1" "$2" \
+    | "$TL" report --agent claude --event PreToolUse
+  get "$TL_DIR/claude-a1.json" state
+}
+answered() {
+  printf '{"session_id":"a1","cwd":"/tmp/proj","tool_name":"x","tool_response":{}}' \
+    | "$TL" report --agent claude --event PostToolUse
+  get "$TL_DIR/claude-a1.json" state
+}
+want "asking for an app blocks on you" \
+     "$(asks mcp__computer-use__request_access '{"apps":["Notes"],"reason":"Read the list"}')" waiting
+want "and the row says why it asks"       "$(get "$TL_DIR/claude-a1.json" detail)" "Read the list"
+want "approving it turns green again"     "$(answered)" running
+want "asking for the screen blocks too"   "$(asks mcp__computer-use__request_full_control '{}')" waiting
+answered >/dev/null
+want "so does asking for a site"          "$(asks mcp__Claude_Browser__request_access '{"url":"https://example.com"}')" waiting
+answered >/dev/null
+want "and asking for a folder"            "$(asks mcp__ccd_directory__request_directory '{}')" waiting
+answered >/dev/null
+# Same name, different thing: Drive's mails the file's owner and moves on.
+want "a request to someone else is green" "$(asks mcp__drive__request_access '{"fileId":"f"}')" running
+
 # Codex's notify names the thread, and the Codex app keeps that thread's title
 # in its own database — so the light is one per thread, called what the app
 # calls it, rather than one per directory called after the folder.

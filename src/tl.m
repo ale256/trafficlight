@@ -108,16 +108,27 @@ static BOOL ToolErrored(NSDictionary *payload) {
 // agent cannot move until you answer, which is exactly what red means. Green
 // here is the lie that leaves a question sitting unanswered in a window you are
 // not looking at.
+//
+// The mcp__ ones are the desktop app's own. They put up their approval dialog
+// from inside the call, past Claude Code's permission prompt, so for them no
+// Notification comes at all, however long you take. Full names, not a match on
+// "request_access": Google Drive has one too, and it mails the file's owner.
 static BOOL AsksYou(NSString *tool) {
-    return [tool isEqualToString:@"AskUserQuestion"] ||
-           [tool isEqualToString:@"ExitPlanMode"];
+    return [@[@"AskUserQuestion", @"ExitPlanMode",
+              @"mcp__computer-use__request_access",
+              @"mcp__computer-use__request_full_control",
+              @"mcp__Claude_Browser__request_access",
+              @"mcp__ccd_directory__request_directory"] containsObject:tool ?: @""];
 }
 
-// The question itself, when the tool carries one, so the row can say what it
-// is waiting on rather than which tool is doing the waiting.
+// The question itself, or the reason given for an approval, when the tool
+// carries one, so the row can say what it is waiting on rather than which tool
+// is doing the waiting.
 static NSString *Asked(NSDictionary *payload) {
     id input = payload[@"tool_input"];
     if (![input isKindOfClass:NSDictionary.class]) return nil;
+    if ([input[@"reason"] isKindOfClass:NSString.class] && [input[@"reason"] length])
+        return input[@"reason"];
     id qs = input[@"questions"];
     if (![qs isKindOfClass:NSArray.class] || ![qs count]) return nil;
     id q = [qs firstObject];
