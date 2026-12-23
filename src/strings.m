@@ -28,6 +28,10 @@ static NSDictionary *ZH(void) {
         @"Keyboard light ring":    @"键盘灯环",
         @"　Knob scrolls in small steps": @"　旋钮小步滚动",
         @"　Knob switches lights": @"　旋钮切换任务灯",
+        @"Agent keys show and open sessions": @"Codex 键显示并打开任务",
+        @"　Big light shows the overall state": @"　灯带显示整体状态",
+        @"　Not answering; try replugging it": @"　键盘没有回应，重新插一下试试",
+        @"　Another program is holding it": @"　被另一个程序占用着",
         @"Dismiss every light":   @"清掉所有灯",
         @"Quit TrafficLight":     @"退出 TrafficLight",
         // panel

@@ -11,6 +11,7 @@
 // go in a sidecar of its own), so a wedged agent can't wedge the UI.
 
 #import <AppKit/AppKit.h>
+#import "deck.h"
 #import "hud.h"
 #import "pad.h"
 #import "ring.h"
@@ -156,12 +157,15 @@ NSString *NextPick(NSArray<NSDictionary *> *sessions, NSString *picked, NSIntege
 NSString *PickLabel(NSArray<NSDictionary *> *sessions, NSString *picked) {
     NSArray<NSDictionary *> *busy = BusySessions(sessions);
     NSUInteger at = picked ? [[busy valueForKey:@"id"] indexOfObject:picked] : NSNotFound;
-    if (at == NSNotFound) return @"";
-    NSString *name = DisplayName(busy[at]);
+    NSDictionary *it = at == NSNotFound ? nil : busy[at];
+    if (!it) for (NSDictionary *s in sessions) if (picked && [s[@"id"] isEqual:picked]) it = s;
+    if (!it) return @"";
+    NSString *name = DisplayName(it);
     if (name.length > 20) {
         NSRange keep = [name rangeOfComposedCharacterSequencesForRange:NSMakeRange(0, 19)];
         name = [[name substringWithRange:keep] stringByAppendingString:@"…"];
     }
+    if (at == NSNotFound) return [@"  " stringByAppendingString:name];   // idle, so not one of them
     return [NSString stringWithFormat:@"  %@ %lu/%lu", name,
             (unsigned long)at + 1, (unsigned long)busy.count];
 }
@@ -193,6 +197,74 @@ NSString *RingNow(NSArray<NSDictionary *> *sessions, NSString *picked, NSUIntege
     if (FreshFinish(s)) return quarter % 2 ? RingDark : RingIdle;
     if (BusySessions(sessions).count > 1 && quarter % 4 == 3) return RingDark;
     return s[@"effective"];
+}
+
+// A keyboard with a light for each session (src/deck.h) needs no taking turns. Enter
+// and . mean the one you picked, else the most urgent, except that a finish has its
+// say once and then makes way for work still going on.
+NSDictionary *DeckSession(NSArray<NSDictionary *> *sessions, NSString *picked) {
+    for (NSDictionary *s in sessions) if (picked && [s[@"id"] isEqual:picked]) return s;
+    NSArray<NSDictionary *> *busy = BusySessions(sessions);
+    for (NSDictionary *s in busy)
+        if (![s[@"effective"] isEqual:@"done"] || [s[@"held"] doubleValue] < kBlinkFor) return s;
+    return busy.firstObject;
+}
+
+// On a keyboard with a light for each session the white one moves from key to key, in
+// the order of the keys and past none of them: the idle ones can be opened too. The
+// first click only shows where it starts, which is what Enter would open.
+NSString *NextKey(NSArray<NSDictionary *> *sessions, NSString *picked, NSInteger step) {
+    NSMutableArray<NSDictionary *> *keys = [NSMutableArray array];
+    for (NSInteger n = 1; n <= kDeckNumbers; n++)
+        for (NSDictionary *s in sessions) if ([s[@"slot"] integerValue] == n) [keys addObject:s];
+    if (!keys.count) return nil;
+    NSArray *ids = [keys valueForKey:@"id"];
+    NSUInteger at = picked ? [ids indexOfObject:picked] : NSNotFound;
+    if (at == NSNotFound) {
+        NSString *start = DeckSession(sessions, nil)[@"id"];
+        return start && [ids containsObject:start] ? start : ids[0];
+    }
+    NSInteger n = (NSInteger)ids.count;
+    return ids[(NSUInteger)((((NSInteger)at + step) % n + n) % n)];
+}
+
+static NSString *DeckState(NSDictionary *s) {
+    if (!s) return RingIdle;
+    return [s[@"effective"] isEqual:@"done"] && [s[@"held"] doubleValue] < kBlinkFor ? DeckFresh : s[@"effective"];
+}
+
+// Key n shows the session with number n. The one you picked turns white.
+NSArray<NSString *> *DeckKeyStates(NSArray<NSDictionary *> *sessions, NSString *picked) {
+    NSMutableArray *keys = [NSMutableArray array];
+    for (NSUInteger n = 1; n <= kDeckNumbers; n++) {
+        NSString *state = DeckDark;
+        for (NSDictionary *s in sessions)
+            if ([s[@"slot"] unsignedIntegerValue] == n)
+                state = picked && [s[@"id"] isEqual:picked] ? DeckPicked : DeckState(s);
+        [keys addObject:state];
+    }
+    return keys;
+}
+
+// One key to go round whoever wants you: blocked, failed or finished, the most urgent
+// first, and each once before any comes twice. `seen` remembers whom and in what state,
+// so one that asks again is new again.
+NSDictionary *NextAsking(NSArray<NSDictionary *> *sessions, NSMutableOrderedSet<NSString *> *seen) {
+    NSMutableArray<NSDictionary *> *asking = [NSMutableArray array];
+    for (NSDictionary *s in sessions)
+        if (s[@"effective"] && Rank(s[@"effective"]) <= Rank(@"done")) [asking addObject:s];
+    for (int round = 0; round < 2; round++) {
+        for (NSDictionary *s in asking) {
+            NSString *key = [NSString stringWithFormat:@"%@ %@", s[@"id"], s[@"effective"]];
+            if ([seen containsObject:key]) continue;
+            [seen addObject:key];
+            return s;
+        }
+        NSString *last = seen.lastObject;
+        [seen removeAllObjects];
+        if (last && asking.count > 1) [seen addObject:last];   // not the same one again
+    }
+    return nil;
 }
 
 // Ask for a new name for one light. Called from both right-click menus.
@@ -249,6 +321,7 @@ NSArray *WithApprovals(NSArray *sessions, NSDictionary *pending) {
 @property (nonatomic, strong) HUD *hud;
 @property (nonatomic, strong) Ring *ring;
 @property (nonatomic, strong) Pad *pad;
+@property (nonatomic, strong) Deck *deck;
 @property (nonatomic) BOOL flashOn;
 @property (nonatomic) BOOL checkingApprovals;
 @property (nonatomic) double nextApprovalScan;
@@ -259,8 +332,10 @@ NSArray *WithApprovals(NSArray *sessions, NSDictionary *pending) {
 @property (nonatomic, strong) NSPanel *dismissPanel;
 @property (nonatomic, copy) NSString *picked;   // the light the knob is on, by id
 @property (nonatomic, strong) NSDate *pickedAt;
+@property (nonatomic) BOOL pointing;   // and its key says so; once it is open there is no need
 @property (nonatomic, strong) NSTimer *quarters;   // the ring's clock
 @property (nonatomic) NSUInteger quarter;
+@property (nonatomic, strong) NSMutableOrderedSet<NSString *> *seen;   // for NextAsking
 @property (nonatomic) BOOL dipping;   // the ring is dark for a moment after a turn of the knob
 @end
 
@@ -282,6 +357,13 @@ NSArray *WithApprovals(NSArray *sessions, NSDictionary *pending) {
     if ((self.ring.pageEnabled || [NSRunningApplication runningApplicationsWithBundleIdentifier:@"com.openai.codex"].count) && !AXIsProcessTrusted()) PagingAccess(YES);
     self.pad.onModeChange = ^{ weak.pendingDismiss = nil; [weak tick]; };
     self.pad.onKey = ^(NSString *key) { [weak padKey:key]; };
+    self.deck = [[Deck alloc] init];
+    self.deck.onKey = ^(NSString *key) { [weak deckKey:key]; };
+    self.deck.onTurn = ^(NSInteger step) { [weak deckTurn:step]; };
+    self.pad.buttons = self.deck.enabled;
+    self.seen = [NSMutableOrderedSet orderedSet];
+    [NSWorkspace.sharedWorkspace.notificationCenter addObserver:self selector:@selector(cameToFront:)
+        name:NSWorkspaceDidActivateApplicationNotification object:nil];
     [NSNotificationCenter.defaultCenter addObserver:self selector:@selector(willQuit)
                                                name:NSApplicationWillTerminateNotification object:nil];
     [self tick];
@@ -307,12 +389,12 @@ NSArray *WithApprovals(NSArray *sessions, NSDictionary *pending) {
     [task launchAndReturnError:NULL];
 }
 
-// LoadSessions, plus the number each light answers to while the pad is ours. The
+// LoadSessions, plus the number each light answers to while its keys are ours. The
 // numbers are kept up in number mode too, so switching back finds them unmoved.
 - (NSArray<NSDictionary *> *)numberedSessions {
     NSArray<NSDictionary *> *sessions = LoadSessions();
     sessions = WithApprovals(sessions, self.approvals);
-    if (!self.pad.enabled) return sessions;
+    if (!self.pad.enabled && !self.deck.enabled) return sessions;
     NSUserDefaults *d = NSUserDefaults.standardUserDefaults;
     NSDictionary *old = [d dictionaryForKey:@"padSlots"], *slots = AssignSlots(old, sessions);
     if (![slots isEqual:old]) [d setObject:slots forKey:@"padSlots"];
@@ -322,7 +404,7 @@ NSArray *WithApprovals(NSArray *sessions, NSDictionary *pending) {
     for (NSDictionary *s in sessions) {
         NSMutableDictionary *m = [s mutableCopy];
         m[@"key"] = slots[s[@"id"]];
-        if (self.pad.active) m[@"slot"] = slots[s[@"id"]];
+        if (self.pad.active || self.deck.live) m[@"slot"] = slots[s[@"id"]];
         [out addObject:m];
     }
     return out;
@@ -394,26 +476,36 @@ NSArray *WithApprovals(NSArray *sessions, NSDictionary *pending) {
 
 // The ring, and the panel's row for whatever it is showing.
 - (void)showRing {
+    BOOL flash = NO;
+    for (NSDictionary *s in self.sessions) flash = flash || FreshFinish(s);
+    [self.deck showKeys:DeckKeyStates(self.sessions, self.pointing ? self.picked : nil)
+                  whole:self.unidentifiedApproval ? @"waiting" : DeckState(DeckSession(self.sessions, nil))
+                  flash:flash];
     if (self.unidentifiedApproval && !self.picked) {
         self.hud.litID = nil;
         [self.ring show:@"waiting"];
         return;
     }
     BOOL ringOn = self.ring.connected && self.ring.hasRing && self.ring.enabled;
-    self.hud.litID = ringOn ? RingSession(self.sessions, self.picked, self.quarter)[@"id"] : nil;
+    self.hud.litID = ringOn ? RingSession(self.sessions, self.picked, self.quarter)[@"id"]
+                   : self.deck.live ? DeckSession(self.sessions, self.picked)[@"id"] : nil;
     if (!self.dipping) [self.ring show:RingNow(self.sessions, self.picked, self.quarter)];
 }
 
 // One click of the knob. The ring dips dark first: going from one green light to
 // the next would otherwise look like nothing happened.
-- (void)turn:(NSInteger)step {
+- (void)turn:(NSInteger)step { [self pick:NextPick(self.sessions, self.picked, step)]; }
+
+- (void)pick:(NSString *)session {
     self.pendingDismiss = nil;
-    self.picked = NextPick(self.sessions, self.picked, step);
+    self.picked = session;
     self.pickedAt = [NSDate date];
+    self.pointing = YES;
     [self showLights];
     if (!self.picked) return;
     self.dipping = YES;
     [self.ring show:RingDark];
+    [self showRing];
     dispatch_after(dispatch_time(DISPATCH_TIME_NOW, 100 * NSEC_PER_MSEC),
                    dispatch_get_main_queue(), ^{ self.dipping = NO; [self showLights]; });
 }
@@ -489,6 +581,7 @@ NSArray *WithApprovals(NSArray *sessions, NSDictionary *pending) {
         }
         self.pendingDismiss = target;
         self.picked = target[@"id"];
+        self.pointing = YES;
         [self askToDismiss:target];
         [self showLights];
         return;
@@ -497,12 +590,16 @@ NSArray *WithApprovals(NSArray *sessions, NSDictionary *pending) {
     if ([key isEqualToString:@"/"]) { OpenApp(@"claude"); return; }
     if ([key isEqualToString:@"*"]) { OpenApp(@"codex");  return; }
     if ([key isEqualToString:@"-"]) { OpenApp(@"cursor"); return; }
-    if ([key isEqualToString:@"+"]) { NewClaudeSession(); return; }
+    if ([key isEqualToString:@"+"]) { NewSession([self currentAgent]); return; }
+    if ([key isEqualToString:@"panel"]) { [self toggleHUD]; return; }
 
     NSDictionary *target = nil;
     if (key.integerValue > 0) {
         for (NSDictionary *s in self.sessions)
             if ([s[@"slot"] integerValue] == key.integerValue) target = s;
+    } else if ([key isEqualToString:@"next"]) {
+        target = NextAsking(self.sessions, self.seen);
+        if (!target && self.unidentifiedApproval) { OpenApp(@"codex"); return; }
     } else {
         target = [key isEqualToString:@"enter"] ? RingSession(self.sessions, self.picked, self.quarter)
                                                 : BusySessions(self.sessions).firstObject;
@@ -510,8 +607,40 @@ NSArray *WithApprovals(NSArray *sessions, NSDictionary *pending) {
     if (!target) { NSBeep(); return; }
     self.picked = target[@"id"];
     self.pickedAt = [NSDate date];
+    self.pointing = NO;
     [self showLights];
+    [self.deck dip:[target[@"slot"] unsignedIntegerValue]];
     OpenSession(target, self.ring.pageEnabled && ![key isEqual:@"enter"]);
+}
+
+// The app you are looking at, else the last of them you were in.
+- (NSString *)currentAgent {
+    return AgentOfApp(NSWorkspace.sharedWorkspace.frontmostApplication.bundleIdentifier)
+        ?: [NSUserDefaults.standardUserDefaults stringForKey:@"lastAgent"] ?: @"claude";
+}
+
+- (void)cameToFront:(NSNotification *)note {
+    NSString *agent = AgentOfApp([note.userInfo[NSWorkspaceApplicationKey] bundleIdentifier]);
+    if (agent) [NSUserDefaults.standardUserDefaults setObject:agent forKey:@"lastAgent"];
+}
+
+// Right after a key opened a session the knob goes on from there. With nowhere else to
+// go the white key dims for a moment, so that a click never looks like nothing happened.
+- (void)deckTurn:(NSInteger)step {
+    NSString *next = NextKey(self.sessions, self.picked, step);
+    BOOL stays = self.pointing && next && [next isEqual:self.picked];
+    [self pick:next];
+    if (stays) [self.deck dip:[DeckSession(self.sessions, next)[@"slot"] unsignedIntegerValue]];
+}
+
+// The same keys on a keyboard that has them. Enter and . do not wait for a turn there,
+// as they do on a ring that shows one session after another.
+- (void)deckKey:(NSString *)key {
+    if (!self.picked && !self.unidentifiedApproval && ([key isEqual:@"enter"] || [key isEqual:@"."])) {
+        self.picked = DeckSession(self.sessions, nil)[@"id"];
+        self.pickedAt = [NSDate date];
+    }
+    [self padKey:key];
 }
 
 - (void)menuNeedsUpdate:(NSMenu *)menu {
@@ -618,6 +747,27 @@ NSArray *WithApprovals(NSArray *sessions, NSDictionary *pending) {
         }
     }
 
+    if (self.deck.connected) {
+        [menu addItemWithTitle:[NSString stringWithFormat:TLStr(@"Keyboard: %@"), self.deck.keyboardName]
+                        action:NULL keyEquivalent:@""].enabled = NO;
+        NSMenuItem *deck = [menu addItemWithTitle:TLStr(@"Agent keys show and open sessions")
+                                           action:@selector(toggleDeck) keyEquivalent:@""];
+        deck.target = self;
+        deck.state = self.deck.enabled ? NSControlStateValueOn : NSControlStateValueOff;
+        if (self.deck.silent)
+            [menu addItemWithTitle:TLStr(@"　Not answering; try replugging it") action:NULL
+                     keyEquivalent:@""].enabled = NO;
+        else if (self.deck.enabled && !self.deck.live)
+            [menu addItemWithTitle:TLStr(@"　Another program is holding it") action:NULL
+                     keyEquivalent:@""].enabled = NO;
+        if (self.deck.enabled) {
+            NSMenuItem *whole = [menu addItemWithTitle:TLStr(@"　Big light shows the overall state")
+                                                action:@selector(toggleWhole) keyEquivalent:@""];
+            whole.target = self;
+            whole.state = self.deck.showsWhole ? NSControlStateValueOn : NSControlStateValueOff;
+        }
+    }
+
     [menu addItem:NSMenuItem.separatorItem];
     NSMenuItem *clear = [[NSMenuItem alloc] initWithTitle:TLStr(@"Dismiss every light")
                                                    action:@selector(clearAll) keyEquivalent:@""];
@@ -651,6 +801,17 @@ NSArray *WithApprovals(NSArray *sessions, NSDictionary *pending) {
 
 - (void)togglePad { self.pad.enabled = !self.pad.enabled; }   // onModeChange redraws
 
+- (void)toggleDeck {
+    self.deck.enabled = !self.deck.enabled;
+    self.pad.buttons = self.deck.enabled;
+    [self tick];
+}
+
+- (void)toggleWhole {
+    self.deck.showsWhole = !self.deck.showsWhole;
+    [self tick];
+}
+
 - (void)togglePages {
     self.ring.pageEnabled = !self.ring.pageEnabled;
     [self tick];
@@ -683,7 +844,7 @@ NSArray *WithApprovals(NSArray *sessions, NSDictionary *pending) {
 
 - (void)quit { [NSApp terminate:nil]; }
 
-- (void)willQuit { [self.ring handBack]; }
+- (void)willQuit { [self.ring handBack]; [self.deck handBack]; }
 
 @end
 

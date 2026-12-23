@@ -140,7 +140,8 @@ taking focus. Toggle it from the menu bar under **Desktop panel**.
 Some keyboards can be one more light. TrafficLight knows them by their USB id, so
 there is nothing to choose: plug one in and the menu bar names it, as in
 *Keyboard: Angry Miao ATM 98*, and offers what that keyboard has. Today that is
-the ATM 98; [`docs/keyboards`](docs/keyboards/README.md) says how to add another.
+the ATM 98 and, with [agent keys](#agent-keys) instead of a ring, the MelGeek
+MADE90; [`docs/keyboards`](docs/keyboards/README.md) says how to add another.
 
 Turn the light ring around the knob on under **Keyboard light ring**.
 
@@ -180,7 +181,7 @@ from the menu bar under **Number pad opens sessions**; after that the **Num** ke
 | `.` | Dismiss the current light. Press once to see its name in a pop-up on the display under the pointer, then again within 3 seconds to confirm. The conversation stays intact. |
 | `Enter` | the one the ring is showing right now |
 | `/` `*` `-` | Claude, ChatGPT, Cursor |
-| `+` | a new Claude Code session |
+| `+` | a new conversation in Claude or ChatGPT: the one in front, else the one you were in last. Cursor has no link for that and only comes forward. |
 
 A session keeps its number for as long as it has a light, however the lights are
 sorted. The panel shows each row's number whenever this is on; the dots and the
@@ -195,6 +196,44 @@ your own brightness comes back with the rest of your lighting. Nothing is writte
 no permission is needed: quit TrafficLight and the pad types digits.
 
 In small-step mode, opening a Codex chat with a number key also tries to focus the conversation for arrow-key scrolling. This optional step needs macOS Accessibility access for TrafficLight. It never clicks or moves the pointer.
+
+## Agent keys
+
+A MelGeek MADE90 connected by cable has six keys with a light each and one big
+light, made for OpenAI's Codex. Turn on **Agent keys show and open sessions** and
+they show every agent TrafficLight knows, not only Codex:
+
+- **`1`–`9`** each show the session with that number, and open it. `1`–`6` have a light
+  each. `7`–`9` have to share one colour, so when they differ the most urgent one shows
+  and the others show the backlight. The key you press goes dark and comes back when
+  you let go.
+- **The big light** shows how it all stands, which is the most urgent session: red waits
+  for you and purple is an error, both breathing; green is working, yellow has finished.
+  With nothing to say it moves slowly from blue to violet. When a session finishes it
+  flashes white for three seconds. Turn off **Big light shows the overall state** in the
+  menu and it stays blue to violet, with only the flash; the number keys still tell.
+- **The right-hand knob** goes from one lit number key to the next. Its key turns white for
+  five seconds; press the knob to open it.
+- **The left-hand knob** is the brightness of the whole keyboard: the big light, the
+  backlight and the number keys together, all the way down to dark. Keys that show a
+  session stay at full until the rest is below 30 percent. Past full it goes on turning
+  up the big light.
+- **The backlight** changes to an effect without red, yellow or green, which would look
+  like a state.
+- **The other keys** do what they do in the number pad mode above.
+- **The two buttons beside the knobs**, once Hive or you have set them to F18 and F20:
+  the first goes round the sessions that want you, blocked ones before finished ones,
+  one a press; the second shows and hides the desktop panel.
+  [How to set them](docs/keyboards/303a-8360.md#the-two-buttons).
+
+Put the keyboard in its Codex mode first, with `Fn`+`Num Lock`. While this is on, the
+ChatGPT app cannot use these keys and lights; it gets them back when you turn it off or
+quit. The colours of the big light, the backlight and `7`–`9` are settings stored in the
+keyboard. TrafficLight notes yours before it changes them and puts them back when you turn
+this off, quit, or switch the keyboard to its standard mode by cable; the brightness stays
+as you last turned it. Pull the cable instead and they stay as they
+were until it is back.
+[`docs/keyboards/303a-8360.md`](docs/keyboards/303a-8360.md) says what has been tested.
 
 ## Naming a light
 
@@ -314,7 +353,9 @@ Two pieces, deliberately not talking to each other directly:
   could call it (see below); even there it spawns the reporter rather than
   writing the record itself. [`src/ring.m`](src/ring.m) is the keyboard ring,
   spoken to over USB in VIA's raw HID protocol, with no driver;
-  [`src/pad.m`](src/pad.m) is the number pad and what its keys open.
+  [`src/pad.m`](src/pad.m) is the number pad and what its keys open;
+  [`src/deck.m`](src/deck.m) is the agent keys, in the Codex Micro's protocol, and
+  [`src/hive.m`](src/hive.m) the MADE90's other lights, in that of its configurator.
 
 State is derived from which hook fired:
 
@@ -490,7 +531,7 @@ make install   # same as ./install.sh
 
 [`test/title_test.m`](test/title_test.m) covers the bar-title logic (ordering,
 blink window, `+N` collapse, the idle-gets-no-dot rule), the name-or-directory
-fallback, the decay rules, and what the keyboard ring shows — the app object is compiled with its `main()`
+fallback, the decay rules, and what the keyboard ring and the agent keys show — the app object is compiled with its `main()`
 renamed away so the test can link the real functions.
 [`test/turn_test.sh`](test/turn_test.sh) replays hook sequences against a scratch
 `TL_DIR` and checks the state machine, including that background work cannot

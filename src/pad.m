@@ -8,7 +8,8 @@
 static NSString *const kPadKey = @"padEnabled";
 enum { kPadSignature = 'TLpd' };
 
-// Entry 0 is the switch; the rest are only ours while the mode is on.
+// Entry 0 is the switch; the rest are only ours while the mode is on, except for the
+// last two, which have a switch of their own.
 static const struct { UInt32 code; const char *name; } kKeys[] = {
     { kVK_ANSI_KeypadClear, "num" },
     { kVK_ANSI_Keypad0, "0" }, { kVK_ANSI_Keypad1, "1" }, { kVK_ANSI_Keypad2, "2" },
@@ -18,8 +19,9 @@ static const struct { UInt32 code; const char *name; } kKeys[] = {
     { kVK_ANSI_KeypadDivide, "/" }, { kVK_ANSI_KeypadMultiply, "*" },
     { kVK_ANSI_KeypadMinus, "-" },  { kVK_ANSI_KeypadPlus, "+" },
     { kVK_ANSI_KeypadEnter, "enter" }, { kVK_ANSI_KeypadDecimal, "." },
+    { kVK_F18, "next" }, { kVK_F20, "panel" },
 };
-enum { kKeyCount = sizeof kKeys / sizeof kKeys[0] };
+enum { kKeyCount = sizeof kKeys / sizeof kKeys[0], kButtons = kKeyCount - 2 };
 
 @implementation Pad {
     EventHotKeyRef _refs[kKeyCount];
@@ -60,6 +62,12 @@ static OSStatus Pressed(EventHandlerCallRef next, EventRef event, void *ctx) {
     if (self.onModeChange) self.onModeChange();
 }
 
+- (void)setButtons:(BOOL)on {
+    if (on == _buttons) return;
+    _buttons = on;
+    [self take];
+}
+
 - (void)press:(UInt32)i {
     if (i == 0) {
         _active = !_active;
@@ -73,7 +81,7 @@ static OSStatus Pressed(EventHandlerCallRef next, EventRef event, void *ctx) {
 - (void)take {
     if (!_active) _decimalDown = NO;
     for (UInt32 i = 0; i < kKeyCount; i++) {
-        BOOL want = self.enabled && (i == 0 || _active);
+        BOOL want = i >= kButtons ? _buttons : self.enabled && (i == 0 || _active);
         if (want && !_refs[i]) {
             EventHotKeyID which = { kPadSignature, i };
             RegisterEventHotKey(kKeys[i].code, 0, which, GetApplicationEventTarget(), 0, &_refs[i]);
@@ -111,6 +119,12 @@ static NSArray<NSString *> *BundleIDs(NSString *agent) {
     return @{ @"claude": @[@"com.anthropic.claudefordesktop"],
               @"codex":  @[@"com.openai.codex", @"com.openai.chat"],   // ChatGPT, new and old
               @"cursor": @[@"com.todesktop.230313mzl4w4u92"] }[agent ?: @""];
+}
+
+NSString *AgentOfApp(NSString *bundle) {
+    for (NSString *agent in @[@"claude", @"codex", @"cursor"])
+        if (bundle && [BundleIDs(agent) containsObject:bundle]) return agent;
+    return nil;
 }
 
 NSURL *SessionLink(NSDictionary *s, NSString *desktopID) {
@@ -408,6 +422,8 @@ void OpenSession(NSDictionary *s, BOOL paging) {
     });
 }
 
-void NewClaudeSession(void) {
-    if (![NSWorkspace.sharedWorkspace openURL:[NSURL URLWithString:@"claude://code/new"]]) NSBeep();
+void NewSession(NSString *agent) {
+    NSString *link = @{ @"claude": @"claude://code/new", @"codex": @"codex://new" }[agent ?: @""];
+    if (!link) OpenApp(agent);
+    else if (![NSWorkspace.sharedWorkspace openURL:[NSURL URLWithString:link]]) NSBeep();
 }

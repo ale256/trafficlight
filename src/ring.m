@@ -293,7 +293,7 @@ static OSStatus Turned(EventHandlerCallRef next, EventRef event, void *ctx) {
     _manager = IOHIDManagerCreate(kCFAllocatorDefault, kIOHIDOptionsTypeNone);
     NSMutableArray *known = [NSMutableArray array];
     for (const Keyboard *k = kKeyboards; k->name; k++)
-        [known addObject:@{ @kIOHIDVendorIDKey: @(k->vendor), @kIOHIDProductIDKey: @(k->product),
+        if (!k->agentKeys) [known addObject:@{ @kIOHIDVendorIDKey: @(k->vendor), @kIOHIDProductIDKey: @(k->product),
                             @kIOHIDPrimaryUsagePageKey: @(kUsagePage), @kIOHIDPrimaryUsageKey: @(kUsage) }];
     IOHIDManagerSetDeviceMatchingMultiple(_manager, (__bridge CFArrayRef)known);
     IOHIDManagerRegisterDeviceMatchingCallback(_manager, Arrived, (__bridge void *)self);

@@ -10,14 +10,20 @@ the keyboard when it is plugged in, finds it in the table in
 the keyboard has. Settings it keeps for a keyboard are saved under its id, so two
 keyboards never get each other's.
 
-| id | keyboard | ring | knob | backlight |
-|---|---|---|---|---|
-| [`6212:0210`](6212-0210.md) | Angry Miao ATM 98 | yes | yes | yes |
+| id | keyboard | ring | knob | backlight | agent keys |
+|---|---|---|---|---|---|
+| [`6212:0210`](6212-0210.md) | Angry Miao ATM 98 | yes | yes | yes | |
+| [`303a:8360`](303a-8360.md) | MelGeek MADE90, by cable | | | | yes |
 
 The number pad needs no entry here. It works with any keyboard, because it uses
 ordinary hot keys and never talks to the keyboard itself.
 
 ## Adding one
+
+These steps are for a keyboard that speaks VIA. One that speaks the Codex Micro
+protocol, usage page `65280` (`0xFF00`), only needs its ids and `.agentKeys = YES`
+in the table. `.plainVendor` and `.plainProduct` are only for one whose other lights
+work like the MADE90's; [`303a-8360.md`](303a-8360.md) has the details.
 
 1. Find the id: `hidutil list`, columns *VendorID* and *ProductID*.
 2. Look for a second entry with the same id, usage page `65376` (`0xFF60`) and

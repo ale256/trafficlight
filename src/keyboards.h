@@ -10,6 +10,8 @@ typedef struct {
     uint8_t ringChannel;          // VIA lighting channel of the ring, 0 for none
     uint8_t keysChannel;          // the lights under the keys, 0 for none
     uint8_t knobLayers;           // keymap layers whose knob 0 may be swapped, 0 for no knob
+    BOOL agentKeys;               // speaks the Codex Micro protocol (src/deck.m), not VIA's
+    uint16_t plainVendor, plainProduct;   // for src/hive.m: its ids in standard mode, 0 for none
 } Keyboard;
 
 /// The keyboard with these USB ids, or NULL.

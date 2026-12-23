@@ -5,6 +5,10 @@ const Keyboard kKeyboards[] = {
         .name = "Angry Miao ATM 98", .vendor = 0x6212, .product = 0x0210,
         .ringChannel = 2, .keysChannel = 3, .knobLayers = 4,
     },
+    {   // docs/keyboards/303a-8360.md; by cable only
+        .name = "MelGeek MADE90", .vendor = 0x303A, .product = 0x8360,
+        .agentKeys = YES, .plainVendor = 0x3854, .plainProduct = 0x010E,
+    },
     { .name = NULL },
 };
 

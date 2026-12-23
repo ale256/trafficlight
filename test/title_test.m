@@ -4,6 +4,8 @@
 #import <AppKit/AppKit.h>
 #import <Carbon/Carbon.h>
 extern void ScrollDetent(BOOL clockwise, void (^emit)(CGKeyCode, BOOL));
+#import "../src/deck.h"
+#import "../src/hive.h"
 #import "../src/hud.h"
 #import "../src/ring.h"
 #import "../src/pad.h"
@@ -13,10 +15,14 @@ extern NSArray *WithApprovals(NSArray *, NSDictionary *);
 extern BOOL ConfirmDismiss(NSDictionary *, NSDictionary *, NSTimeInterval);
 extern NSString *BarTitle(NSArray<NSDictionary *> *sessions, BOOL flashOn);
 extern NSString *NextPick(NSArray<NSDictionary *> *sessions, NSString *picked, NSInteger step);
+extern NSString *NextKey(NSArray<NSDictionary *> *sessions, NSString *picked, NSInteger step);
 extern NSString *PickLabel(NSArray<NSDictionary *> *sessions, NSString *picked);
 extern NSString *RingNow(NSArray<NSDictionary *> *sessions, NSString *picked, NSUInteger quarter);
 extern NSDictionary *RingSession(NSArray<NSDictionary *> *sessions, NSString *picked, NSUInteger quarter);
 extern NSString *RingState(NSArray<NSDictionary *> *sessions, BOOL flashOn);
+extern NSDictionary *NextAsking(NSArray<NSDictionary *> *sessions, NSMutableOrderedSet<NSString *> *seen);
+extern NSDictionary *DeckSession(NSArray<NSDictionary *> *sessions, NSString *picked);
+extern NSArray<NSString *> *DeckKeyStates(NSArray<NSDictionary *> *sessions, NSString *picked);
 extern NSString *Effective(NSString *raw, NSTimeInterval age);
 extern NSInteger Rank(NSString *state);
 extern NSString *DisplayName(NSDictionary *session);
@@ -180,6 +186,7 @@ int main(void) { @autoreleasepool {
            NextPick(@[three[3]], nil, 1) ?: @"nil", @"nil");
     expect(@"the menu bar names the pick",  PickLabel(three, @"b"), @"  two 2/3");
     expect(@"a long name is cut short",     PickLabel(three, @"c"), @"  a-name-much-too-lon… 3/3");
+    expect(@"an idle one has no place among them", PickLabel(three, @"d"), @"  four");
     expect(@"no pick, no name",             PickLabel(three, nil), @"");
     expect(@"a vanished pick, no name",     PickLabel(three, @"gone"), @"");
 
@@ -324,6 +331,245 @@ int main(void) { @autoreleasepool {
     expect(@"a picked one holds the ring", ring(turns, @"r", 0, 3), @"running running running running");
     expect(@"Enter means what the ring shows", RingSession(turns, nil, 5)[@"id"], @"r");
     expect(@"and the flash while it flashes",  RingSession(fresh, nil, 9)[@"id"], @"d");
+
+    // The Codex Micro protocol. One light a session, so nothing takes turns.
+    NSArray *desk = @[@{@"id": @"w", @"effective": @"waiting", @"held": @100, @"slot": @5},
+                      @{@"id": @"d", @"effective": @"done",    @"held": @2,   @"slot": @1},
+                      @{@"id": @"o", @"effective": @"done",    @"held": @100, @"slot": @2},
+                      @{@"id": @"r", @"effective": @"running", @"held": @100, @"slot": @4},
+                      @{@"id": @"n", @"effective": @"running", @"held": @100, @"slot": @7},
+                      @{@"id": @"i", @"effective": @"idle",    @"held": @100, @"slot": @6}];
+    expect(@"each key shows its own session", [DeckKeyStates(desk, nil) componentsJoinedByString:@" "],
+           @"fresh done dark running waiting idle running dark dark");
+    expect(@"the picked one turns white", DeckKeyStates(desk, @"r")[3], DeckPicked);
+    expect(@"no sessions, no lights", [DeckKeyStates(@[], nil) componentsJoinedByString:@" "],
+           @"dark dark dark dark dark dark dark dark dark");
+    expect(@"Enter opens the most urgent", DeckSession(desk, nil)[@"id"], @"w");
+    expect(@"a fresh finish comes before work", DeckSession(@[desk[1], desk[3]], nil)[@"id"], @"d");
+    expect(@"an old one after it", DeckSession(@[desk[2], desk[3]], nil)[@"id"], @"r");
+    expect(@"but before nothing", DeckSession(@[desk[2], desk[5]], nil)[@"id"], @"o");
+    expect(@"or the one you picked", DeckSession(desk, @"n")[@"id"], @"n");
+    expect(@"a vanished pick is no pick", DeckSession(desk, @"gone")[@"id"], @"w");
+    expect(@"idle ones are not it", DeckSession(@[desk[5]], nil) ? @"some" : @"none", @"none");
+
+    // The knob goes over the keys as they lie, 1 d, 2 o, 4 r, 5 w, 6 i, 7 n.
+    NSString *(^over)(NSString *, NSInteger, int) = ^(NSString *from, NSInteger step, int times) {
+        NSMutableArray *ids = [NSMutableArray array];
+        while (times--) [ids addObject:from = NextKey(desk, from, step) ?: @"-"];
+        return [ids componentsJoinedByString:@" "];
+    };
+    expect(@"the first click shows where it is", over(nil, 1, 1), @"w");
+    expect(@"then key by key and round again", over(@"w", 1, 4), @"i n d o");
+    expect(@"and back", over(@"d", -1, 2), @"n i");
+    expect(@"all idle is no reason to stand still", NextKey(@[desk[5]], nil, 1), @"i");
+    expect(@"no session, no pick", NextKey(@[], nil, 1) ?: @"-", @"-");
+
+    // One key round everyone who wants you.
+    NSMutableOrderedSet *seen = [NSMutableOrderedSet orderedSet];
+    NSString *(^next)(NSArray *, int) = ^(NSArray *all, int times) {
+        NSMutableArray *ids = [NSMutableArray array];
+        while (times--) [ids addObject:NextAsking(all, seen)[@"id"] ?: @"-"];
+        return [ids componentsJoinedByString:@" "];
+    };
+    expect(@"the urgent first, then round again", next(desk, 5), @"w d o w d");
+    expect(@"one that asks again comes first",
+           next([@[@{@"id": @"o", @"effective": @"waiting"}] arrayByAddingObjectsFromArray:desk], 1), @"o");
+    [seen removeAllObjects];
+    expect(@"work and idling ask for nothing", next(@[desk[3], desk[5]], 2), @"- -");
+    expect(@"a single one opens every time", next(@[desk[0]], 3), @"w w w");
+    [seen removeAllObjects];
+    [seen addObject:@"gone done"];
+    expect(@"one long gone is in nobody's way", next(@[desk[0], desk[1]], 4), @"w d w d");
+
+    expect(@"which app is whose", [NSString stringWithFormat:@"%@ %@ %@", AgentOfApp(@"com.openai.codex"),
+           AgentOfApp(@"com.anthropic.claudefordesktop"), AgentOfApp(@"com.apple.finder") ?: @"-"], @"codex claude -");
+    expect(@"no app, no agent", AgentOfApp(nil) ?: @"-", @"-");
+
+    NSDictionary *whole = DeckWholeMessage(@"waiting");
+    expect(@"waiting is a red big light", [whole[@"params"][@"ambient"][@"c"] stringValue], @"16711680");
+    NSArray *keys = DeckKeysMessage(@[@"running"], 1, 0, 1)[@"params"];
+    expect(@"all six keys are always set", [@(keys.count) stringValue], @"6");
+    expect(@"in order, and no more than asked",
+           [NSString stringWithFormat:@"%@:%@ %@:%@", keys[0][@"id"], keys[0][@"c"], keys[5][@"id"], keys[5][@"b"]],
+           @"0:65280 5:0");
+    NSArray *dim = DeckKeysMessage(@[@"waiting", @"waiting"], 0.5, 2, 0.5)[@"params"];
+    expect(@"a pressed key gets darker still, and does not breathe",
+           [NSString stringWithFormat:@"%06x/%@ %06x/%@", [dim[0][@"c"] intValue], dim[0][@"e"],
+            [dim[1][@"c"] intValue], dim[1][@"e"]], @"800000/4 400000/1");
+    expect(@"by its colour alone", [NSString stringWithFormat:@"%@ %@", dim[0][@"b"], dim[1][@"b"]], @"1 1");
+    NSArray *idle = DeckKeysMessage(@[@"idle", DeckPicked], 1, 0, 1)[@"params"];
+    expect(@"so idle is not as white as the picked one",
+           [NSString stringWithFormat:@"%06x %06x", [idle[0][@"c"] intValue], [idle[1][@"c"] intValue]], @"333333 ffffff");
+
+    // Out in a quarter of a second, in again in another, and dark under the finger.
+    NSString *(^rest_)(double) = ^(double up) {
+        NSMutableArray *a = [NSMutableArray array];
+        for (int i = 0; i < 7; i++) [a addObject:[NSString stringWithFormat:@"%g", DeckRest(i * 0.125, up)]];
+        return [a componentsJoinedByString:@" "];
+    };
+    expect(@"a tap goes dark and comes back", rest_(0.05), @"1 0.5 0 0.5 1 1 1");
+    expect(@"a longer one comes back when let go", rest_(0.5), @"1 0.5 0 0 0 0.5 1");
+    expect(@"and one never let go does too", [@(DeckRest(2.25, 60)) stringValue], @"1");
+
+    // Byte for byte as Hive sends it, and as the keyboard was seen to show it.
+    NSString *(^hex)(NSData *) = ^(NSData *d) {
+        NSMutableString *h = [NSMutableString string];
+        for (NSUInteger i = 0; i < d.length; i++) [h appendFormat:@"%02x", ((const uint8_t *)d.bytes)[i]];
+        return h;
+    };
+    NSData *(^bytes)(NSString *) = ^(NSString *h) {
+        NSMutableData *d = [NSMutableData data];
+        for (NSUInteger i = 0; i + 1 < h.length; i += 2) {
+            uint8_t b = (uint8_t)strtoul([h substringWithRange:NSMakeRange(i, 2)].UTF8String, NULL, 16);
+            [d appendBytes:&b length:1];
+        }
+        return d;
+    };
+    expect(@"the header and its checksum", [hex(HiveReport(0x06B0, bytes(@"0100"))) substringToIndex:20], @"06b0020000003e2e0100");
+    expect(@"a question carries nothing", [hex(HiveReport(0x06B1, nil)) substringToIndex:20], @"06b100000000ffff0000");
+    NSArray *(^settings)(BOOL, NSArray *) = ^(BOOL flash, NSArray *lit) {
+        NSMutableArray *a = [NSMutableArray array];
+        for (NSArray *one in HiveSettings(nil, flash, lit, (HiveLight){ 100, 100, 20 }))
+            [a addObject:[NSString stringWithFormat:@"%04x:%@", [one[0] intValue],
+                          one[1] == NSNull.null ? @"-" : hex(one[1])]];
+        return a;
+    };
+    NSArray *dark = @[DeckDark, DeckDark, DeckDark];
+    NSArray *calm = settings(NO, dark), *flash = settings(YES, dark);
+    expect(@"it copies no key", calm[0], @"06b0:0000");
+    expect(@"blue to violet", calm[1], @"1182:000b323200000000" "0303" "ff503000ff30a000ff806000" "0000");
+    expect(@"all of it", calm[2], @"1187:000364000044000300000000000000000000");
+    expect(@"and nothing over it", [@[calm[3], calm[4]] componentsJoinedByString:@" "],
+           @"1182:- 1187:100064010044000300000000000000000000");
+    expect(@"until something finishes", flash[3], @"1182:10015a3200000000" "0202" "ffffff00ff50300000000000" "0000");
+    expect(@"which is over it", flash[4], @"1187:100364010044000300000000000000000000");
+    expect(@"with the rest as it was", [[flash subarrayWithRange:NSMakeRange(0, 3)] isEqual:
+           [calm subarrayWithRange:NSMakeRange(0, 3)]] ? @"yes" : @"no", @"yes");
+    NSMutableArray *wholes = [NSMutableArray array];   // the effect and its first colour, B G R
+    for (NSString *state in @[@"waiting", @"error", @"running", DeckFresh, @"done", @"idle", @"stale", DeckDark]) {
+        NSString *p = hex(HiveSettings(state, NO, dark, (HiveLight){ 100, 100, 20 })[1][1]);
+        [wholes addObject:[NSString stringWithFormat:@"%@/%@", [p substringWithRange:NSMakeRange(2, 2)],
+                           [p substringWithRange:NSMakeRange(20, 6)]]];
+    }
+    expect(@"the big light tells how it all stands", [wholes componentsJoinedByString:@" "],
+           @"02/0000ff 02/ff0090 0b/00ff00 0b/00b0ff 0b/00b0ff 0b/ff5030 0b/ff5030 0b/ff5030");
+    expect(@"and flashes over that too", [HiveSettings(@"running", YES, dark, (HiveLight){ 100, 100, 20 })[3] isEqual:
+           HiveSettings(nil, YES, dark, (HiveLight){ 100, 100, 20 })[3]] ? @"yes" : @"no", @"yes");
+    expect(@"dark keys are left alone", calm[5], @"06a7:-");
+    expect(@"7, 8 and 9 share a colour", settings(NO, @[@"running", @"running", @"running"])[5],
+           @"06a7:010100ff006400000000000000800300000000000000000000");
+    expect(@"so the urgent one gets it", settings(NO, @[@"running", @"waiting", @"idle"])[5],
+           @"06a7:0101ff00006400000000000000000100000000000000000000");
+
+    // One brightness for all of it: backlight at 78 and big light at 10 when we came.
+    NSString *(^turned)(int, int, int) = ^(int level, int set, int is) {
+        HiveLight l = HiveTurn((HiveLight){ level, 78, 10 }, set, is);
+        return [NSString stringWithFormat:@"%d %d %d", l.level, HiveBig(l, NO), HiveBig(l, YES)];
+    };
+    expect(@"it can be turned down from its lowest", turned(78, 11, 11), @"78 11 10");
+    expect(@"one click down", turned(78, 11, 10), @"68 11 9");
+    expect(@"one click up", turned(78, 11, 20), @"88 11 11");
+    expect(@"three at once", turned(48, 11, 38), @"78 11 10");
+    expect(@"past full only the big light goes on", turned(98, 13, 22), @"108 20 20");
+    expect(@"all the way up", turned(198, 98, 100), @"200 100 100");
+    expect(@"down to nothing", turned(8, 11, 2), @"0 0 0");
+    expect(@"and back from there", turned(0, 0, 10), @"10 11 1");
+    NSArray *half = HiveSettings(nil, NO, @[@"running", DeckDark, DeckDark], (HiveLight){ 39, 78, 22 });
+    expect(@"below the lowest there is, the colours get darker", [hex(half[1][1]) substringWithRange:NSMakeRange(20, 8)], @"ff503000");
+    NSArray *less = HiveSettings(nil, NO, dark, (HiveLight){ 39, 78, 11 });
+    expect(@"by as much as is missing", [hex(less[1][1]) substringWithRange:NSMakeRange(20, 8)], @"80281800");
+    NSArray *again = HiveSettings(nil, NO, dark, (HiveLight){ 20, 20, 3 });
+    expect(@"also when we come back to it that dark", [hex(again[1][1]) substringWithRange:NSMakeRange(20, 8)], @"46160d00");
+    NSMutableArray *ahead = [NSMutableArray array];
+    for (NSNumber *level in @[@0, @10, @30, @60, @100, @150])
+        [ahead addObject:[NSString stringWithFormat:@"%.0f", 100 * HiveKeys((HiveLight){ level.intValue, 78, 10 })]];
+    expect(@"the keys stay ahead of the backlight", [ahead componentsJoinedByString:@" "], @"0 33 100 100 100 100");
+    NSArray *night = HiveSettings(nil, NO, @[@"running", DeckDark, DeckDark], (HiveLight){ 15, 78, 22 });
+    expect(@"on the keys only when it is dark all over", hex(night[5][1]), @"010100ff003200000000000000800000000000000000000000");
+    expect(@"and under all the others", [hex(half[6][1]) substringWithRange:NSMakeRange(8, 2)], @"27");
+    NSArray *most = HiveSettings(nil, NO, @[@"running", DeckDark, DeckDark], (HiveLight){ 150, 78, 10 });
+    expect(@"no more than full for the keys and the backlight",
+           [[hex(most[5][1]) substringWithRange:NSMakeRange(10, 2)] stringByAppendingString:
+            [hex(most[6][1]) substringWithRange:NSMakeRange(8, 2)]], @"6464");
+    expect(@"the old backlight is not for now", half[7][1] == NSNull.null ? @"yes" : @"no", @"yes");
+
+    // What it says about itself, turned into what sets it back.
+    NSString *(^putBack)(NSUInteger, NSString *) = ^(NSUInteger i, NSString *a) { return hex(HivePutBack(i, bytes(a))) ?: @"-"; };
+    expect(@"a colour back", putBack(3, @"0110008080000000000006ffffff00000000000000ff000011"),
+           @"10008080000000000006ffffff00000000000000ff000000");
+    expect(@"an extent back", putBack(4, @"021000640100440003000000000000000000"), @"100064010044000300000000000000000000");
+    expect(@"the keys back", putBack(5, @"0001ffffff3200000000000000000000000000000000000000"),
+           @"0001ffffff3200000000000000000000000000000000000000");
+    expect(@"a backlight back", hex(HiveBacklight(4, bytes(@"2040ff4e2f0201"))), @"042040ff4e2f01");
+    expect(@"but not from an error", HiveBacklight(0, bytes(@"070004ee")) ? @"yes" : @"no", @"no");
+    expect(@"another layer's answer is refused", putBack(3, @"022000640200440003000000000000000000").length ? @"yes" : @"no", @"no");
+    expect(@"and so is an error", putBack(1, @"090004ee").length ? @"yes" : @"no", @"no");
+    uint8_t answer[64] = { 0x06, 0x31, 2, 0, 0, 0, 0x0F, 0x1D, 0, 0 };
+    expect(@"an answer is read", hex(HiveAnswer(0x06B1, [NSData dataWithBytes:answer length:64])), @"0000");
+    expect(@"not one to something else", HiveAnswer(0x06A6, [NSData dataWithBytes:answer length:64]) ? @"yes" : @"no", @"no");
+    answer[9] = 1;
+    expect(@"nor a damaged one", HiveAnswer(0x06B1, [NSData dataWithBytes:answer length:64]) ? @"yes" : @"no", @"no");
+
+    // Cut up, sent, and put together again.
+    NSArray<NSData *> *parts = DeckReports(DeckKeysMessage(@[@"running", @"waiting"], 1, 0, 1), 7);
+    NSMutableData *rest = [NSMutableData data], *joined = [NSMutableData data];
+    BOOL framed = parts.count > 1;
+    for (NSData *part in parts) {
+        const uint8_t *b = part.bytes;
+        framed = framed && part.length == 64 && b[0] == 6 && b[1] == 2 && b[2] <= 61 &&
+                 (part == parts.lastObject || b[2] == 61);
+        [joined appendBytes:b + 3 length:b[2]];
+    }
+    expect(@"64-byte reports, all but one full", framed ? @"yes" : @"no", @"yes");
+    NSDictionary *back = [NSJSONSerialization JSONObjectWithData:joined options:0 error:NULL];
+    expect(@"they carry the whole message", [back[@"id"] stringValue], @"7");
+    NSData *(^report)(uint8_t, NSString *) = ^(uint8_t channel, NSString *text) {
+        NSMutableData *d = [NSMutableData dataWithLength:64];
+        uint8_t head[3] = { 6, channel, (uint8_t)text.length };
+        [d replaceBytesInRange:NSMakeRange(0, 3) withBytes:head];
+        [d replaceBytesInRange:NSMakeRange(3, text.length) withBytes:text.UTF8String];
+        return d;
+    };
+    expect(@"half a message waits", [@(DeckRead(rest, report(2, @"{\"method\":\"v.oai.hid\",\"par")).count) stringValue], @"0");
+    expect(@"its debug channel is not ours", [@(DeckRead(rest, report(1, @"boot\n")).count) stringValue], @"0");
+    NSArray *got = DeckRead(rest, report(2, @"ams\":{\"k\":\"AG02\",\"act\":1}}\r\n{\"id\""));
+    expect(@"the other half completes it", DeckKey(got.firstObject), @"3");
+    expect(@"and the next one has begun", [@(DeckRead(rest, report(2, @":7}\n")).count) stringValue], @"1");
+    expect(@"noise does not stop it", [@(DeckRead(rest, report(2, @"?!\n{\"id\":8}\n")).count) stringValue], @"1");
+    uint8_t lies[4] = { 6, 2, 61, '{' };
+    expect(@"a length past the end is refused",
+           [@(DeckRead(rest, [NSData dataWithBytes:lies length:4]).count) stringValue], @"0");
+
+    NSString *(^press)(NSString *, int) = ^(NSString *k, int act) {
+        return DeckKey(@{@"method": @"v.oai.hid", @"params": @{@"k": k, @"act": @(act)}}) ?: @"-";
+    };
+    NSMutableArray *names = [NSMutableArray array];
+    for (NSString *k in @[@"AG00", @"AG05", @"ACT06", @"ACT07", @"ACT08", @"ACT09", @"ACT10", @"ACT11", @"ACT12", @"ENC_CLK"])
+        [names addObject:press(k, 1)];
+    expect(@"keys mean what they do on the pad", [names componentsJoinedByString:@" "], @"1 6 . * - + 0 - enter enter");
+    // As a MADE90 sent it.
+    got = DeckRead(rest, report(2, @"{\"m\":\"v.oai.hid\",\"p\":{\"act\":1,\"ag\":3,\"k\":\"AG03\"}}\n"));
+    expect(@"the short names are understood", DeckKey(got.firstObject) ?: @"-", @"4");
+    expect(@"letting go means nothing", press(@"AG00", 0), @"-");
+    // As recorded: turned clockwise, a MADE90 says ENC_CC, with act 2.
+    expect(@"the knob is named the wrong way round", [press(@"ENC_CC", 2) stringByAppendingString:press(@"ENC_CW", 2)], @"cwccw");
+    DeckKnob dial = { 0, 0 };
+    NSMutableArray *steps = [NSMutableArray array];
+    // The same recording: a flick, five slow clicks, and one back right after the last.
+    double clicks[] = { 59.47, 59.52, 59.57, 59.62, 59.68, 59.73, 59.76, 60.25, 61.05, 61.74, 62.39, 62.96, -63.0 };
+    for (NSUInteger i = 0; i < sizeof clicks / sizeof *clicks; i++)
+        [steps addObject:DeckClick(&dial, clicks[i] < 0 ? -1 : 1, fabs(clicks[i])) ? @"1" : @"0"];
+    expect(@"a flick is a few steps, a slow click always one", [steps componentsJoinedByString:@""], @"1001001111111");
+    expect(@"an answer is not a key", DeckKey(@{@"id": @3, @"result": @{@"ok": @1}}) ?: @"-", @"-");
+    __block BOOL out = NO;
+    NSString *(^stick)(double, double) = ^(double a, double d) {
+        return DeckStick(@{@"method": @"v.oai.rad", @"params": @{@"a": @(a), @"d": @(d)}}, &out) ?: @"-";
+    };
+    NSArray *moves = @[stick(0, .2), stick(0, 1), stick(.02, .9), stick(0, 0), stick(.25, 1), stick(0, 0),
+                       stick(.5, 1), stick(0, 0), stick(.75, 1), stick(0, 0), stick(.98, 1)];
+    expect(@"one push of the stick, one key", [moves componentsJoinedByString:@" "], @"- 9 - - 8 - 7 - / - 9");
+    const Keyboard *made = KeyboardFor(0x303A, 0x8360);
+    expect(@"the MADE90 has agent keys", made && made->agentKeys && !made->ringChannel ? @"yes" : @"no", @"yes");
 
     printf("\n%s\n", failures ? [[NSString stringWithFormat:@"%d FAILED", failures] UTF8String]
                               : "all passed");
