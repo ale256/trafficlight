@@ -32,6 +32,10 @@ static NSDictionary *ZH(void) {
         @"　Big light shows the overall state": @"　灯带显示整体状态",
         @"　Not answering; try replugging it": @"　键盘没有回应，重新插一下试试",
         @"　Another program is holding it": @"　被另一个程序占用着",
+        @"Button A opens: %@":           @"A 键打开：%@",
+        @"Next session that wants you":  @"下一个需要处理的任务",
+        @"Choose an app…":               @"选择应用…",
+        @"Which app should button A open?": @"选择按下 A 键时打开的应用",
         @"Dismiss every light":   @"清掉所有灯",
         @"Quit TrafficLight":     @"退出 TrafficLight",
         // panel

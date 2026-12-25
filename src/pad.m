@@ -7,6 +7,7 @@
 #import <Carbon/Carbon.h>
 
 static NSString *const kPadKey = @"padEnabled";
+static NSString *const kButtonAppKey = @"buttonApp";
 enum { kPadSignature = 'TLpd' };
 
 // Entry 0 is the switch; the rest are only ours while the mode is on, except for the
@@ -67,6 +68,15 @@ static OSStatus Pressed(EventHandlerCallRef next, EventRef event, void *ctx) {
     if (on == _buttons) return;
     _buttons = on;
     [self take];
+}
+
+- (NSString *)buttonApp {
+    NSString *app = [NSUserDefaults.standardUserDefaults stringForKey:kButtonAppKey];
+    return app.length ? app : nil;
+}
+
+- (void)setButtonApp:(NSString *)bundle {
+    [NSUserDefaults.standardUserDefaults setObject:bundle forKey:kButtonAppKey];
 }
 
 - (void)press:(UInt32)i {
@@ -174,9 +184,11 @@ static NSString *DesktopID(NSString *session) {
     return nil;
 }
 
-void OpenApp(NSString *agent) {
+void OpenApp(NSString *agent) { OpenBundle(BundleIDs(agent)); }
+
+void OpenBundle(NSArray<NSString *> *bundles) {
     NSWorkspace *ws = NSWorkspace.sharedWorkspace;
-    for (NSString *bundle in BundleIDs(agent)) {
+    for (NSString *bundle in bundles) {
         NSURL *app = [ws URLForApplicationWithBundleIdentifier:bundle];
         if (!app) continue;
         [ws openApplicationAtURL:app configuration:NSWorkspaceOpenConfiguration.configuration
@@ -184,6 +196,13 @@ void OpenApp(NSString *agent) {
         return;
     }
     NSBeep();
+}
+
+NSString *AppName(NSString *bundle) {
+    NSURL *app = [NSWorkspace.sharedWorkspace URLForApplicationWithBundleIdentifier:bundle];
+    if (!app) return bundle;
+    NSString *name = [NSFileManager.defaultManager displayNameAtPath:app.path];
+    return [name hasSuffix:@".app"] ? name.stringByDeletingPathExtension : name;
 }
 
 // Electron puts the composer inside the conversation scroll host. Focus the

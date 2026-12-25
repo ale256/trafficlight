@@ -18,6 +18,7 @@
 #import "ring.h"
 #import "session.h"
 #import "strings.h"
+#import <UniformTypeIdentifiers/UniformTypeIdentifiers.h>
 
 static const NSTimeInterval kBlinkFor    = 6;        // a fresh finish blinks this long, then holds
 static const NSTimeInterval kPruneAfter  = 12 * 3600;// delete the file outright
@@ -593,6 +594,7 @@ NSArray *WithApprovals(NSArray *sessions, NSDictionary *pending) {
     if ([key isEqualToString:@"-"]) { OpenApp(@"cursor"); return; }
     if ([key isEqualToString:@"+"]) { NewSession([self currentAgent]); return; }
     if ([key isEqualToString:@"panel"]) { [self toggleHUD]; return; }
+    if ([key isEqualToString:@"next"] && self.pad.buttonApp) { OpenBundle(@[self.pad.buttonApp]); return; }
 
     NSDictionary *target = nil;
     if (key.integerValue > 0) {
@@ -768,6 +770,8 @@ NSArray *WithApprovals(NSArray *sessions, NSDictionary *pending) {
             whole.state = self.deck.showsWhole ? NSControlStateValueOn : NSControlStateValueOff;
         }
     }
+    // The button works wirelessly too, when the keyboard itself cannot be seen.
+    if (self.deck.enabled) [menu addItem:[self buttonItem]];
 
     [menu addItem:NSMenuItem.separatorItem];
     NSMenuItem *clear = [[NSMenuItem alloc] initWithTitle:TLStr(@"Dismiss every light")
@@ -778,6 +782,34 @@ NSArray *WithApprovals(NSArray *sessions, NSDictionary *pending) {
                                                   action:@selector(quit) keyEquivalent:@"q"];
     quit.target = self;
     [menu addItem:quit];
+}
+
+- (NSMenuItem *)buttonItem {
+    NSString *app = self.pad.buttonApp, *sessions = TLStr(@"Next session that wants you");
+    NSMenuItem *item = [[NSMenuItem alloc] initWithTitle:
+        [NSString stringWithFormat:TLStr(@"Button A opens: %@"), app ? AppName(app) : sessions]
+        action:NULL keyEquivalent:@""];
+    NSMenu *sub = item.submenu = [[NSMenu alloc] init];
+    NSMenuItem *next = [sub addItemWithTitle:sessions action:@selector(buttonOpensSessions) keyEquivalent:@""];
+    next.target = self;
+    next.state = app ? NSControlStateValueOff : NSControlStateValueOn;
+    if (app) [sub addItemWithTitle:AppName(app) action:NULL keyEquivalent:@""].state = NSControlStateValueOn;
+    [sub addItem:NSMenuItem.separatorItem];
+    [sub addItemWithTitle:TLStr(@"Choose an app…") action:@selector(chooseButtonApp) keyEquivalent:@""].target = self;
+    return item;
+}
+
+- (void)buttonOpensSessions { self.pad.buttonApp = nil; }
+
+- (void)chooseButtonApp {
+    NSOpenPanel *panel = [NSOpenPanel openPanel];
+    panel.message = TLStr(@"Which app should button A open?");
+    panel.directoryURL = [NSURL fileURLWithPath:@"/Applications"];
+    panel.allowedContentTypes = @[UTTypeApplicationBundle];
+    [NSApp activateIgnoringOtherApps:YES];   // as in PromptRename
+    if ([panel runModal] != NSModalResponseOK) return;
+    NSString *bundle = [NSBundle bundleWithURL:panel.URL].bundleIdentifier;
+    if (bundle) self.pad.buttonApp = bundle; else NSBeep();
 }
 
 - (void)reveal:(NSMenuItem *)sender {

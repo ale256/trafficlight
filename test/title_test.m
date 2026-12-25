@@ -384,6 +384,8 @@ int main(void) { @autoreleasepool {
     expect(@"which app is whose", [NSString stringWithFormat:@"%@ %@ %@", AgentOfApp(@"com.openai.codex"),
            AgentOfApp(@"com.anthropic.claudefordesktop"), AgentOfApp(@"com.apple.finder") ?: @"-"], @"codex claude -");
     expect(@"no app, no agent", AgentOfApp(nil) ?: @"-", @"-");
+    expect(@"an app goes by its name", [AppName(@"com.apple.finder") hasPrefix:@"com."] ? @"id" : @"name", @"name");
+    expect(@"one that is gone by its id", AppName(@"no.such.app"), @"no.such.app");
 
     NSDictionary *whole = DeckWholeMessage(@"waiting");
     expect(@"waiting is a red big light", [whole[@"params"][@"ambient"][@"c"] stringValue], @"16711680");

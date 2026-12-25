@@ -59,6 +59,7 @@ clang -fobjc-arc -O2 -framework Foundation -framework CoreImage \
       -o "$REPO/build/tl" "$REPO/src/tl.m" "$REPO/src/serve.m" \
       "$REPO/src/session.m" "$REPO/src/strings.m"
 clang -fobjc-arc -O2 -framework AppKit -framework Foundation -framework IOKit -framework Carbon \
+      -framework UniformTypeIdentifiers \
       -o "$REPO/build/trafficlight" \
       "$REPO/src/trafficlight.m" "$REPO/src/hud.m" "$REPO/src/approval.m" "$REPO/src/ring.m" \
       "$REPO/src/pad.m" "$REPO/src/deck.m" "$REPO/src/hive.m" "$REPO/src/keyboards.m" \

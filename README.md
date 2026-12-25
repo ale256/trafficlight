@@ -224,7 +224,8 @@ they show every agent TrafficLight knows, not only Codex:
 - **The other keys** do what they do in the number pad mode above.
 - **The two buttons beside the knobs**, once Hive or you have set them to F18 and F20:
   the first goes round the sessions that want you, blocked ones before finished ones,
-  one a press; the second shows and hides the desktop panel.
+  one a press; the second shows and hides the desktop panel. The first can open an app
+  of your choice instead: pick it under **Button A opens** in the menu, on each Mac by itself.
   [How to set them](docs/keyboards/303a-8360.md#the-two-buttons).
 
 Put the keyboard in its Codex mode first, with `Fn`+`Num Lock`. While this is on, the
