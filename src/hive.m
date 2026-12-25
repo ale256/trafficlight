@@ -9,9 +9,11 @@
 #import "deck.h"
 
 static NSString *const kBeforeKey = @"deckLightsBefore";   // present while the lights are ours
+static NSString *const kHeartKey  = @"deckHeart";          // which look it has, 0 for none
 
 enum { kReportSize = 64, kHeader = 8, kRequest = 0x80 };
 enum { kAskBig = 0x1188, kSetBig = 0x1189, kAskEffect = 0x06A2, kKnobSays = 0x0825 };
+enum { kSaysEffect = 5 };   // where in that last one the effect is
 enum { kClick = 9, kStep = 10, kLowest = 11, kHighest = 91 };   // percent; see HiveBig
 enum { kKeysFull = 30 };   // from here on the keys that show sessions are as bright as they get
 static const NSTimeInterval kAnswerIn = 0.3, kLookEvery = 3, kFeelEvery = 0.1, kFrame = 0.05;
@@ -153,7 +155,16 @@ static const struct { uint8_t first, keys; double x, y; } kRuns[] = {
 // 8 9 - =, U to ], J to ', M to / and the key left of Fn.
 static const uint8_t kHeart[] = { 21, 22, 24, 25, 39, 40, 41, 42, 43, 44, 57, 58, 59, 60, 61, 75, 76, 77, 78, 89 };
 
-static const NSTimeInterval kBeat = 1, kRise = 0.15, kGrows = 2 * kBeat, kGone = kGrows + 1.3;
+// Effects the keyboard plays by itself, each with its speed: Breathing, Gradual and Halo
+// Fusion. So a heart that never stops moving takes one message, not twenty a second to a
+// keyboard that may keep what it is told. Chosen by eye.
+static const struct { uint8_t effect, speed; } kLooks[kHeartLooks] = { { 3, 60 }, { 2, 50 }, { 7, 50 } };
+
+static const NSTimeInterval kGone = 1.3;
+// How long it can be seen after a press whatever the keys have to say, or the knob would seem
+// dead, and how long they have to be quiet before it is back: longer than a key can be held
+// down, which looks like a key with nothing to say.
+static const NSTimeInterval kMoment = 3;
 static const double kReach = 9.5, kWidth = 1.5;   // how far it goes and how thick its outline is
 
 // How far each key is outside of the heart, which makes the outline keep the shape of one
@@ -178,24 +189,24 @@ static const double *Away(void) {
     return away;
 }
 
-// Two beats, up at once and down slowly, and then up again to go.
-static double Beat(NSTimeInterval since) {
-    double t = since < kGrows ? fmod(since, kBeat) : since - kGrows, low = 0.15, from = since < kBeat ? 0 : low;
-    if (t < kRise) return from + (1 - from) * t / kRise;
-    return since < kGrows ? 1 - (1 - low) * (t - kRise) / (kBeat - kRise) : 1;
-}
-
-// It stays red until it has run off the keyboard, and rather bright: next to the blue
-// of the backlight a dim red looks purple.
-NSData *HiveHeart(NSTimeInterval since, HiveLight light) {
-    if (since >= kGone) return nil;
-    double out = MAX(since - kGrows, 0) / (kGone - kGrows), full = HiveKeys(light) * 100 * Beat(MAX(since, 0));
-    uint8_t p[25] = { 1, 1, 0xFF, 0, 0, (uint8_t)lround(full * (1 - out / 2)) };
+// On its way out it stays red until it has run off the keyboard, and rather bright: next to
+// the blue of the backlight a dim red looks purple.
+NSData *HiveHeart(NSInteger look, NSTimeInterval since, HiveLight light) {
+    if (!look && since >= kGone) return nil;
+    double out = look ? 0 : MAX(since, 0) / kGone;
+    uint8_t p[25] = { 1, 1, 0xFF, 0, 0, (uint8_t)lround(HiveKeys(light) * 100 * (1 - out / 2)) };
+    if (look) p[1] = kLooks[look - 1].effect, p[6] = kLooks[look - 1].speed;
     const double *away = Away(), edge = out * kReach;
     for (int i = 0; i < kKeyCount; i++)
         if (away[i] <= edge && away[i] >= edge - kWidth) p[kMask + i / 8] |= 1 << i % 8;
     return [NSData dataWithBytes:p length:sizeof p];
 }
+
+BOOL HiveKeysFirst(NSArray<NSString *> *keys) {
+    return [keys firstObjectCommonWithArray:@[@"running", @"waiting", @"error", DeckPicked]] != nil;
+}
+
+static BOOL Lately(NSDate *when) { return when && -when.timeIntervalSinceNow < kMoment; }
 
 #pragma mark - the protocol
 
@@ -226,7 +237,7 @@ NSData *HiveAnswer(uint16_t command, NSData *report) {
 
 BOOL HivePressed(NSData *report, uint8_t effect) {
     NSData *p = HiveAnswer(kKnobSays, report);
-    return p.length == 10 && ((const uint8_t *)p.bytes)[5] != effect;
+    return p.length == 10 && ((const uint8_t *)p.bytes)[kSaysEffect] != effect;
 }
 
 // Close to what was read, but not the same: a count or version comes first, and there
@@ -280,8 +291,10 @@ NSData *HiveBacklight(uint8_t effect, NSData *answer) {
     int _big, _told;               // the big light's brightness as last seen or set; the others' for onLevel
     uint8_t _power[2];             // read and set along with it
     BOOL _felt;
-    NSTimer *_feeling, *_beating;
-    NSDate *_pressed;              // when the knob was
+    NSTimer *_feeling, *_leaving;
+    NSDate *_pressed, *_spoke;     // when the knob was, and when a key last came before the heart
+    int _effect;                   // the big light's, as last set or heard; -1 if we do not know
+    NSInteger _heart;              // its look, until the next press
     BOOL _busy, _stop;
     dispatch_block_t _restored;
     int _missed;
@@ -304,7 +317,9 @@ static void Input(void *ctx, IOReturn r, void *sender, IOHIDReportType type,
         }
     }];
     _thread.name = @"trafficlight.hive";
-    _told = -1;
+    _told = _effect = -1;
+    _heart = [NSUserDefaults.standardUserDefaults integerForKey:kHeartKey];
+    if (_heart < 0 || _heart > kHeartLooks) _heart = 0;
     [_thread start];
     return self;
 }
@@ -362,6 +377,7 @@ static void Input(void *ctx, IOReturn r, void *sender, IOHIDReportType type,
     _device = device;
     _given = (IOHIDDeviceRef)CFRetain(given);
     _shown = nil;
+    _effect = -1;
     _missed = 0;
     _felt = NO;
     IOHIDDeviceRegisterInputReportCallback(device, _input, sizeof _input, Input, (__bridge void *)self);
@@ -380,28 +396,33 @@ static void Input(void *ctx, IOReturn r, void *sender, IOHIDReportType type,
 
 - (void)stopTimers {
     [_feeling invalidate];
-    [_beating invalidate];
-    _feeling = _beating = nil;
+    [_leaving invalidate];
+    _feeling = _leaving = nil;
 }
 
 - (void)heard:(NSData *)report {
     if (_asked && !_answer) _answer = HiveAnswer(_asked, report);
-    if (!_shown || !HivePressed(report, Whole(_want[2]).effect)) return;
-    // Whatever came with that effect goes, and the heart starts, from the beginning if
-    // there is one already.
+    // Told from what it last had, not from what it should have by now: a turn just before
+    // that is set would pass for a press.
+    if (!_shown || _effect < 0 || !HivePressed(report, (uint8_t)_effect)) return;
+    _effect = ((const uint8_t *)report.bytes)[kHeader + kSaysEffect];
+    // Whatever came with that effect goes.
     for (NSUInteger i = kBase; i < kKeys; i++) _shown[i] = NSNull.null;
+    _heart = (_heart + 1) % (kHeartLooks + 1);
+    [NSUserDefaults.standardUserDefaults setInteger:_heart forKey:kHeartKey];
     _pressed = [NSDate date];
+    [_leaving invalidate];
     __weak Hive *weak = self;
-    if (!_beating) _beating = [NSTimer scheduledTimerWithTimeInterval:kFrame repeats:YES block:^(NSTimer *t) { [weak beat]; }];
+    _leaving = _heart ? nil : [NSTimer scheduledTimerWithTimeInterval:kFrame repeats:YES block:^(NSTimer *t) { [weak leave]; }];
     [self sync];
 }
 
-- (void)beat {
+- (void)leave {
     if (_busy) return;
-    NSData *p = HiveHeart(-_pressed.timeIntervalSinceNow, _light);
+    NSData *p = HiveHeart(0, -_pressed.timeIntervalSinceNow, _light);
     if (!p) {
-        [_beating invalidate];
-        _beating = nil;
+        [_leaving invalidate];
+        _leaving = nil;
         [self sync];   // back to what these keys had to say
     } else if (![p isEqual:_shown[kKeys]]) {
         _busy = YES;
@@ -518,9 +539,11 @@ static void Input(void *ctx, IOReturn r, void *sender, IOHIDReportType type,
             for (NSUInteger i = 0; i < kCount; i++) [_shown addObject:NSNull.null];
         }
         [self look];
+        if (HiveKeysFirst(_want[1])) _spoke = [NSDate date];
+        BOOL heart = _heart && (Lately(_pressed) || !Lately(_spoke));
         for (NSUInteger i = 0; i < kCount && !_stop && _device; i++) {
-            if (i == kKeys && _beating) continue;
-            NSData *p = want[i][1];
+            if (i == kKeys && _leaving) continue;
+            NSData *p = i == kKeys && heart ? HiveHeart(_heart, 0, _light) : want[i][1];
             if ((id)p == NSNull.null) {
                 if (i != kKeys) continue;
                 p = _before[i];
@@ -529,6 +552,7 @@ static void Input(void *ctx, IOReturn r, void *sender, IOHIDReportType type,
             // An answer that says no is an answer: asking again would not change it.
             if (![self send:kSettings[i].set payload:p]) break;   // the next call tries again
             _shown[i] = p;
+            if (i == kBase) _effect = ((const uint8_t *)p.bytes)[1];
             if (kSettings[i].set == 0x1182) _shown[i + 1] = NSNull.null;   // now on, whatever it was
         }
     }
@@ -560,6 +584,7 @@ static void Input(void *ctx, IOReturn r, void *sender, IOHIDReportType type,
     if (before.count != kCount || !_device) return;
     _busy = YES;
     _shown = nil;
+    _effect = -1;
     BOOL all = _felt || [self feel];
     for (NSUInteger i = 0; i < kCount && all; i++) {
         NSMutableData *p = [before[i] mutableCopy];

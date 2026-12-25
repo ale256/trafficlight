@@ -217,8 +217,11 @@ they show every agent TrafficLight knows, not only Codex:
 - **The left-hand knob** is the brightness of the whole keyboard: the big light, the
   backlight and the number keys together, all the way down to dark. Keys that show a
   session stay at full until the rest is below 30 percent. Past full it goes on turning
-  up the big light. Press it and a red heart around `O` and `P` beats twice, grows outwards
-  and is gone; it means nothing.
+  up the big light. Press it for a red heart around `O` and `P` that breathes until the
+  next press; that and the one after change how it moves, and the fourth makes it grow
+  outwards and be gone. It means nothing, and makes way while a session on `7`–`9` is
+  working, waiting or failed, because the keyboard cannot show both. When they are only
+  finished or idle the heart stays and hides them.
 - **The backlight** changes to an effect without red, yellow or green, which would look
   like a state.
 - **The other keys** do what they do in the number pad mode above.

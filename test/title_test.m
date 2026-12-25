@@ -516,23 +516,28 @@ int main(void) { @autoreleasepool {
     NSData *spun = bytes(@"08250a0000001bc803000200011500003232"), *pushed = HiveReport(0x0825, bytes(@"0300020001164d003232"));
     expect(@"a turn is not a press", HivePressed(spun, 0x15) ? @"yes" : @"no", @"no");
     expect(@"a press brings another effect", HivePressed(pushed, 0x15) ? @"yes" : @"no", @"yes");
+    expect(@"a turn before the effect is set again is none", HivePressed(pushed, 0x16) ? @"yes" : @"no", @"no");
     expect(@"an answer is not one either", HivePressed(HiveReport(0x0631, bytes(@"0000")), 0x15) ? @"yes" : @"no", @"no");
-    NSString *(^heart)(double, int) = ^(double t, int level) {
-        NSData *p = HiveHeart(t, (HiveLight){ level, 78, 10 });
+    NSString *(^heart)(int, double, int) = ^(int look, double t, int level) {
+        NSData *p = HiveHeart(look, t, (HiveLight){ level, 78, 10 });
         int keys = 0;
         for (NSUInteger i = 12; i < p.length; i++) keys += __builtin_popcount(((const uint8_t *)p.bytes)[i]);
         return p ? [NSString stringWithFormat:@"%@ %d", [hex(p) substringToIndex:12], keys] : @"-";
     };
-    expect(@"the heart is red", heart(0.15, 40), @"0101ff000064 20");
-    expect(@"in its place", [hex(HiveHeart(0.15, (HiveLight){ 40, 78, 10 })) substringFromIndex:12], @"00000000000000006003801f003e0078000200");
-    NSMutableArray *beats = [NSMutableArray array];
-    for (NSNumber *t in @[@0, @0.15, @0.999, @1.15, @1.999, @2.15])
-        [beats addObject:@(((const uint8_t *)HiveHeart(t.doubleValue, (HiveLight){ 100, 78, 10 }).bytes)[5])];
-    expect(@"it beats twice and swells", [beats componentsJoinedByString:@" "], @"0 100 15 100 15 94");
-    expect(@"and is no light in the dark", heart(0.15, 0), @"0101ff000000 20");
-    expect(@"it is still red on its way", [heart(2.65, 40) substringToIndex:12], @"0101ff00004b");
-    expect(@"and off the keyboard at the end", heart(3.2999, 40), @"0101ff000032 0");
-    expect(@"and is gone", heart(3.31, 40), @"-");
+    // As they were chosen on the keyboard, but for the number that was lit next to them.
+    expect(@"the heart breathes", hex(HiveHeart(1, 0, (HiveLight){ 40, 78, 10 })), @"0103ff0000643c00000000000000" "6003801f003e0078000200");
+    expect(@"or changes gradually", hex(HiveHeart(2, 0, (HiveLight){ 40, 78, 10 })), @"0102ff0000643200000000000000" "6003801f003e0078000200");
+    expect(@"or has a halo", hex(HiveHeart(3, 0, (HiveLight){ 40, 78, 10 })), @"0107ff0000643200000000000000" "6003801f003e0078000200");
+    expect(@"by itself, so nothing more is sent", heart(kHeartLooks, 3600, 40), heart(kHeartLooks, 0, 40));
+    expect(@"and is no light in the dark", heart(1, 0, 0), @"0103ff000000 20");
+    expect(@"on its way out it starts from there", heart(0, 0, 40), @"0101ff000064 20");
+    expect(@"it is still red then", [heart(0, 0.65, 40) substringToIndex:12], @"0101ff00004b");
+    expect(@"and off the keyboard at the end", heart(0, 1.2999, 40), @"0101ff000032 0");
+    expect(@"and is gone", heart(0, 1.31, 40), @"-");
+    NSMutableArray *first = [NSMutableArray array];
+    for (NSString *state in @[@"running", @"waiting", @"error", DeckPicked, DeckFresh, @"done", @"idle", @"stale", DeckDark])
+        [first addObject:HiveKeysFirst(@[DeckDark, state, @"idle"]) ? @"1" : @"0"];
+    expect(@"it makes way for what matters", [first componentsJoinedByString:@""], @"111100000");
 
     // Cut up, sent, and put together again.
     NSArray<NSData *> *parts = DeckReports(DeckKeysMessage(@[@"running", @"waiting"], 1, 0, 1), 7);
