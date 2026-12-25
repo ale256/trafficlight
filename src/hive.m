@@ -158,7 +158,7 @@ static const uint8_t kHeart[] = { 21, 22, 24, 25, 39, 40, 41, 42, 43, 44, 57, 58
 // Effects the keyboard plays by itself, each with its speed: Breathing, Gradual and Halo
 // Fusion. So a heart that never stops moving takes one message, not twenty a second to a
 // keyboard that may keep what it is told. Chosen by eye.
-static const struct { uint8_t effect, speed; } kLooks[kHeartLooks] = { { 3, 60 }, { 2, 50 }, { 7, 50 } };
+static const struct { uint8_t effect, speed; } kLooks[kHeartLooks] = { { 3, 10 }, { 2, 50 }, { 7, 50 } };
 
 static const NSTimeInterval kGone = 1.3;
 // How long it can be seen after a press whatever the keys have to say, or the knob would seem

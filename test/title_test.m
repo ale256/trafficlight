@@ -525,7 +525,7 @@ int main(void) { @autoreleasepool {
         return p ? [NSString stringWithFormat:@"%@ %d", [hex(p) substringToIndex:12], keys] : @"-";
     };
     // As they were chosen on the keyboard, but for the number that was lit next to them.
-    expect(@"the heart breathes", hex(HiveHeart(1, 0, (HiveLight){ 40, 78, 10 })), @"0103ff0000643c00000000000000" "6003801f003e0078000200");
+    expect(@"the heart breathes", hex(HiveHeart(1, 0, (HiveLight){ 40, 78, 10 })), @"0103ff0000640a00000000000000" "6003801f003e0078000200");
     expect(@"or changes gradually", hex(HiveHeart(2, 0, (HiveLight){ 40, 78, 10 })), @"0102ff0000643200000000000000" "6003801f003e0078000200");
     expect(@"or has a halo", hex(HiveHeart(3, 0, (HiveLight){ 40, 78, 10 })), @"0107ff0000643200000000000000" "6003801f003e0078000200");
     expect(@"by itself, so nothing more is sent", heart(kHeartLooks, 3600, 40), heart(kHeartLooks, 0, 40));
