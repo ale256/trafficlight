@@ -193,6 +193,18 @@ tl dir      # 状态文件放在哪
 灯的状态看起来不对时，先看 `tl log`：hook 是在你看不见的地方触发的，这是唯一能区分
 "状态写错了"和"事件根本没到"的办法。
 
+### 脚本里的 `claude -p`
+
+`claude -p` 答完一个问题就退出，一个脚本可能连着跑几百个，所以默认不给它们亮灯。想盯着
+某一个 —— 比如你用这种方式起的长任务 —— 就在启动时设上 `TL_SHOW_HEADLESS`：
+
+```bash
+TL_SHOW_HEADLESS=1 claude -p "把失败的测试修好"
+```
+
+从那里启动的东西都会继承它，所以加在脚本前面，脚本跑的每个 `claude -p` 都会显示。被隐藏
+的那些各在 `tl log` 里留一行 `hidden (claude -p)`。
+
 ## 界面语言
 
 界面默认英文，系统语言是中文时自动切成简体中文。用 `TL_LANG` 可以强制指定：
@@ -212,7 +224,8 @@ TL_LANG=zh ~/Applications/TrafficLight.app/Contents/MacOS/trafficlight
   `~/.trafficlight/sessions/<agent>-<session>.json` 写一个 JSON 文件然后退出。没有
   常驻进程，没有加锁，没有 IPC。没有自己项目目录的 session —— 比如 hook 没带 cwd，
   兜底落到了配置目录 `~/.claude` 上 —— 仍然会有一盏灯，但它叫 *无目录* 而不是
-  `.claude`，而且没有可以在 Finder 里打开的路径。
+  `.claude`，而且没有可以在 Finder 里打开的路径。`claude -p` 不亮灯；`tl` 靠触发 hook
+  的那个 Claude Code 进程的启动命令认出它。
 - **[`src/trafficlight.m`](src/trafficlight.m)** + **[`src/hud.m`](src/hud.m)** ——
   菜单栏应用和它的悬浮窗。每秒轮询那个目录两次并渲染。它从不写状态文件 —— 只清理
   死掉的，以及把你给灯起的名字存在自己的一个 sidecar 里 —— 所以卡死的 agent 卡不死
