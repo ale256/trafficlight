@@ -321,6 +321,20 @@ tl dir      # where the state files live
 sight, so it's the only way to tell "wrong state written" from "the event never
 arrived".
 
+### Scripts that call `claude -p`
+
+`claude -p` answers one prompt and exits, and a script can run hundreds of them,
+so by default they get no light. To watch one — a long task you started that way,
+say — set `TL_SHOW_HEADLESS` where you launch it:
+
+```bash
+TL_SHOW_HEADLESS=1 claude -p "fix the failing tests"
+```
+
+Anything launched from there inherits it, so putting it in front of a script
+shows every `claude -p` the script runs. A hidden one leaves a single
+`hidden (claude -p)` line in `tl log`.
+
 ## Language
 
 The interface is English, and switches to Simplified Chinese when your system
@@ -344,7 +358,8 @@ Two pieces, deliberately not talking to each other directly:
   locking, no IPC. A session with no project directory of its own — one whose
   hook sends no cwd, so the fallback lands on `~/.claude`, the config directory —
   still gets a light, but it is called *no directory* rather than `.claude`, and
-  it has no path to reveal in Finder.
+  it has no path to reveal in Finder. A `claude -p` gets none; `tl` knows it by
+  the command line of the Claude Code process that fired the hook.
 - **[`src/trafficlight.m`](src/trafficlight.m)** + **[`src/hud.m`](src/hud.m)** —
   the menu bar app and its panel. Polls that directory twice a second and renders
   it. It never writes a state file — only prunes dead ones, and keeps the names

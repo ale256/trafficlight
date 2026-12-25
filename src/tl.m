@@ -176,6 +176,74 @@ static BOOL Rootless(NSString *cwd) {
     return [cwd.stringByStandardizingPath isEqualToString:config];
 }
 
+// Whether this command line is Claude Code in print mode: `claude -p`, which
+// answers one prompt and exits, with no window for you to go back to. npm
+// installs run the same thing as `node …/claude`. `-p` can be folded in with
+// `-c` (`-cp`), and whatever follows a bare `--` is the prompt, not an option.
+// `*claude` says whether it is Claude Code at all.
+static BOOL PrintMode(NSArray<NSString *> *args, BOOL *claude) {
+    NSString *name = args.firstObject.lastPathComponent;
+    NSUInteger i = 1;
+    if (([name isEqualToString:@"node"] || [name isEqualToString:@"bun"]) && args.count > 1) {
+        name = [args[1] hasSuffix:@"/claude-code/cli.js"] ? @"claude" : args[1].lastPathComponent;
+        i = 2;
+    }
+    *claude = [name isEqualToString:@"claude"];
+    if (!*claude) return NO;
+    for (; i < args.count && ![args[i] isEqualToString:@"--"]; i++) {
+        if ([args[i] isEqualToString:@"--print"] || [args[i] isEqualToString:@"-p"] ||
+            [args[i] isEqualToString:@"-cp"] || [args[i] isEqualToString:@"-pc"]) return YES;
+    }
+    return NO;
+}
+
+// The command line of a process of yours, as it was launched. The kernel hands
+// back argc, the path that was exec'd, some padding, then the arguments, each
+// ending in a NUL.
+static NSArray<NSString *> *ArgsOf(pid_t pid) {
+    int mib[3] = { CTL_KERN, KERN_PROCARGS2, pid };
+    size_t len = 0;
+    if (sysctl(mib, 3, NULL, &len, NULL, 0) != 0 || len <= sizeof(int)) return @[];
+    NSMutableData *buf = [NSMutableData dataWithLength:len];
+    if (sysctl(mib, 3, buf.mutableBytes, &len, NULL, 0) != 0 || len <= sizeof(int)) return @[];
+    const char *p = buf.bytes, *end = p + len;
+    int argc;
+    memcpy(&argc, p, sizeof argc);
+    p += sizeof argc;
+    while (p < end && *p) p++;
+    while (p < end && !*p) p++;
+    NSMutableArray *args = [NSMutableArray array];
+    while (p < end && (int)args.count < argc) {
+        size_t n = strnlen(p, end - p);
+        [args addObject:[[NSString alloc] initWithBytes:p length:n
+                                               encoding:NSUTF8StringEncoding] ?: @""];
+        p += n + 1;
+    }
+    return args;
+}
+
+// Whether the session this hook belongs to is a `claude -p`. Scripts run those
+// by the hundred, each one a light that is gone seconds later, so they stay
+// dark unless TL_SHOW_HEADLESS is set. The environment cannot tell them apart —
+// one started from a desktop session inherits its CLAUDE_CODE_ENTRYPOINT — but
+// the command line does. The nearest Claude Code above us is the one that fired
+// the hook; any further up only launched it.
+static BOOL Headless(void) {
+    NSString *show = NSProcessInfo.processInfo.environment[@"TL_SHOW_HEADLESS"];
+    if (show.length && ![show isEqualToString:@"0"]) return NO;
+    pid_t pid = getppid();
+    for (int hops = 0; pid > 1 && hops < 16; hops++) {
+        BOOL claude = NO, print = PrintMode(ArgsOf(pid), &claude);
+        if (claude) return print;
+        struct kinfo_proc kp;
+        size_t len = sizeof kp;
+        int mib[4] = { CTL_KERN, KERN_PROC, KERN_PROC_PID, pid };
+        if (sysctl(mib, 4, &kp, &len, NULL, 0) != 0 || len == 0) return NO;
+        pid = kp.kp_eproc.e_ppid;
+    }
+    return NO;
+}
+
 // When this light last changed meaning. `updated` moves on every report, so it
 // answers "when did we last hear from this session" — the wrong question for a
 // row that shows how long something has been going on. Shared by both writers so
@@ -753,6 +821,16 @@ int main(int argc, const char *argv[]) { @autoreleasepool {
     // this row rather than opening the config directory.
     NSString *project = cwd.lastPathComponent ?: @"?";
     if (Rootless(cwd)) { cwd = @""; project = NoProject(); }
+
+    // One line in the log per hidden session, not one per hook: enough to answer
+    // "why has this got no light" without drowning everything else out.
+    if ([agent isEqualToString:@"claude"] && Headless()) {
+        [fm removeItemAtPath:file error:NULL];
+        if ([event isEqualToString:@"SessionStart"])
+            AppendLog([NSString stringWithFormat:@"%@ %@ %@ -> hidden (claude -p)",
+                       agent, project, event]);
+        return 0;
+    }
 
     if ([cmd isEqualToString:@"end"] || [event isEqualToString:@"SessionEnd"]) {
         [fm removeItemAtPath:file error:NULL];

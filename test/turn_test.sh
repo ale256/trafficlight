@@ -6,6 +6,9 @@ set -euo pipefail
 cd "$(dirname "$0")/.."
 
 export TL_DIR="$(mktemp -d)/sessions"
+# These hooks are fired by hand, so if a `claude -p` is what runs this script,
+# they would all count as its own and light nothing.
+export TL_SHOW_HEADLESS=1
 mkdir -p "$TL_DIR"
 trap 'rm -rf "$(dirname "$TL_DIR")"' EXIT
 TL=./build/tl
@@ -229,6 +232,44 @@ want "not under cursor's name either"     "$(get "$TL_DIR/cursor-h1.json" state)
 printf '{"session_id":"cc1","cwd":"/tmp/proj"}' | "$TL" report --agent claude --event UserPromptSubmit
 want "claude is untouched"                "$(get "$TL_DIR/claude-cc1.json" agent)"     claude
 want "and still named for its directory"  "$(get "$TL_DIR/claude-cc1.json" project)"   proj
+
+# `claude -p` gets no light unless asked for. What tells it apart is the command
+# line of the Claude Code above the hook, so stand one in: bash under the name
+# `claude`, whose arguments after the script are its own to ignore. The `:` keeps
+# bash from exec'ing the last command and vanishing from the chain.
+echo
+FAKE="$(dirname "$TL_DIR")/claude"
+ln -s /bin/bash "$FAKE"
+under() {  # under <show> <session> <event> [claude's arguments...]
+  local show="$1" id="$2" event="$3"; shift 3
+  TL_SHOW_HEADLESS="$show" "$FAKE" --norc -c \
+    "'$TL' report --agent claude --session $id --cwd /tmp/proj --event $event </dev/null; :" "$@"
+}
+light() { get "$TL_DIR/claude-$1.json" state; }
+under "" p1 UserPromptSubmit -p --model haiku
+want "claude -p gets no light"            "$(light p1)" "(no file)"
+under "" p2 UserPromptSubmit --model haiku --print
+want "nor does --print"                   "$(light p2)" "(no file)"
+under "" p3 UserPromptSubmit -cp
+want "nor -p folded in with -c"           "$(light p3)" "(no file)"
+under "" p4 UserPromptSubmit --model haiku
+want "claude without it does"             "$(light p4)" running
+under "" p5 UserPromptSubmit -- -p
+want "a prompt that says -p is not one"   "$(light p5)" running
+under 1 p6 UserPromptSubmit -p
+want "TL_SHOW_HEADLESS=1 shows it"        "$(light p6)" running
+under 0 p7 UserPromptSubmit -p
+want "TL_SHOW_HEADLESS=0 does not"        "$(light p7)" "(no file)"
+# A light from before it was hidden must not be left behind.
+under "" p6 PreToolUse -p
+want "a light it already had goes out"    "$(light p6)" "(no file)"
+# Only the nearest one counts: a session you opened, somewhere below a `-p`.
+TL_SHOW_HEADLESS="" "$FAKE" --norc -c "'$FAKE' --norc -c \"'$TL' report --agent claude \
+  --session p8 --cwd /tmp/proj --event UserPromptSubmit </dev/null; :\"; :" -p
+want "the nearest claude is what counts"  "$(light p8)" running
+under "" p9 SessionStart -p
+want "the log says why it is dark"        "$("$TL" log | grep -c 'hidden (claude -p)')" 1
+rm -f "$TL_DIR"/claude-p?.json
 
 # A window with a name of its own is called by it. Claude Code writes the title
 # you see in the sidebar into the transcript — rewritten every turn — and every
